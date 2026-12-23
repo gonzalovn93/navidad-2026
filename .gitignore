@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-ssr
+*.local
+.local-plan-state.json
+.local-plan-state.json.tmp
+.DS_Store
+Thumbs.db

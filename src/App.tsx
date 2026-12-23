@@ -1,0 +1,767 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ExportModal } from './components/ExportModal';
+import { GamesView } from './components/GamesView';
+import { Goals2027View } from './components/Goals2027View';
+import { Recap2026View } from './components/Recap2026View';
+import { Trips2027View } from './components/Trips2027View';
+import { WelcomeEnvelope } from './components/WelcomeEnvelope';
+import { WishesJarView } from './components/WishesJarView';
+import {
+  clearSampleData,
+  createDefaultPlanState,
+  hasSampleData,
+  LEGACY_STORAGE_KEYS,
+  STORAGE_KEY,
+} from './data/defaultData';
+import { holidayAudio } from './engine/holidayAudio';
+import { SnowCanvasEngine } from './engine/snowCanvas';
+import { AmbienteSettings, NavTab, PlanState } from './types/plan';
+import { parseBackupJson } from './utils/exportMarkdown';
+import {
+  mergeSharedPlan,
+  SharedPlanData,
+  useLanSync,
+} from './utils/lanSync';
+
+const NAV_TABS: Array<{
+  key: NavTab;
+  step: number;
+  emoji: string;
+  label: string;
+}> = [
+  { key: 'recap', step: 1, emoji: '✨', label: 'Recap 2026' },
+  { key: 'goals', step: 2, emoji: '🎯', label: 'Metas 2027' },
+  { key: 'trips', step: 3, emoji: '✈️', label: 'Viajes 2027' },
+  { key: 'wishes', step: 4, emoji: '🌟', label: 'Deseos' },
+  { key: 'games', step: 5, emoji: '🎡', label: 'Ruleta & Trivia' },
+];
+
+const FOGATA_QUOTES = [
+  'Navidad 2026 · Gonza & Anita.',
+  '2026 en retrospectiva. 2027 por delante.',
+  'Un momento tranquilo para planificar el año.',
+];
+
+function loadInitialState(): PlanState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) return parseBackupJson(raw);
+
+    // Migrate non-sample user edits from earlier v1 storage while loading real 2027 trips
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const legacyRaw = window.localStorage.getItem(legacyKey);
+      if (legacyRaw) {
+        const prev = parseBackupJson(legacyRaw);
+        const fresh = createDefaultPlanState();
+        const customTrips = prev.trips.filter((t) => !t.isSample);
+        return {
+          ...prev,
+          trips: customTrips.length > 0 ? [...fresh.trips, ...customTrips] : fresh.trips,
+          monthAnchors: fresh.monthAnchors,
+        };
+      }
+    }
+    return createDefaultPlanState();
+  } catch {
+    return createDefaultPlanState();
+  }
+}
+
+export default function App() {
+  const [state, setState] = useState<PlanState>(loadInitialState);
+  const [activeTab, setActiveTab] = useState<NavTab>('recap');
+  const [exportOpen, setExportOpen] = useState(false);
+  const [ambienteOpen, setAmbienteOpen] = useState(false);
+  const [wifiOpen, setWifiOpen] = useState(false);
+  const [wifiCopied, setWifiCopied] = useState(false);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  const [clockText, setClockText] = useState('');
+
+  const stateRef = useRef<PlanState>(state);
+  stateRef.current = state;
+
+  const snowCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const snowEngineRef = useRef<SnowCanvasEngine | null>(null);
+
+  const handleRemotePlan = useCallback((remote: SharedPlanData) => {
+    setState((prev) => mergeSharedPlan(prev, remote));
+  }, []);
+
+  const lanSync = useLanSync(stateRef, handleRemotePlan);
+
+  const showSampleBanner = useMemo(() => hasSampleData(state), [state]);
+
+  // Automatic localStorage persistence
+  useEffect(() => {
+    try {
+      const toStore: PlanState = {
+        ...state,
+        ambiente: {
+          ...state.ambiente,
+          fogataMode: false,
+        },
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }, [state]);
+
+  // Snow + Bokeh + Fogata Canvas Engine
+  useEffect(() => {
+    const canvas = snowCanvasRef.current;
+    if (!canvas) return;
+    const engine = new SnowCanvasEngine(canvas, {
+      enabled: state.ambiente.snowEnabled,
+      fogataMode: state.ambiente.fogataMode,
+    });
+    snowEngineRef.current = engine;
+    return () => {
+      engine.destroy();
+      snowEngineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    snowEngineRef.current?.setOptions({
+      enabled: state.ambiente.snowEnabled,
+      fogataMode: state.ambiente.fogataMode,
+    });
+  }, [state.ambiente.snowEnabled, state.ambiente.fogataMode]);
+
+  // Procedural Holiday Audio sync
+  useEffect(() => {
+    holidayAudio.sync({
+      fireplaceEnabled: state.ambiente.fireplaceEnabled,
+      chimesEnabled: state.ambiente.chimesEnabled,
+      volume: state.ambiente.volume,
+      muted: state.ambiente.muted,
+    });
+  }, [
+    state.ambiente.fireplaceEnabled,
+    state.ambiente.chimesEnabled,
+    state.ambiente.volume,
+    state.ambiente.muted,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      holidayAudio.destroy();
+    };
+  }, []);
+
+  // Modo Fogata clock + Escape shortcut
+  useEffect(() => {
+    if (!state.ambiente.fogataMode) return;
+    const updateClock = () => {
+      const now = new Date();
+      setClockText(
+        now.toLocaleTimeString('es-PE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+    };
+    updateClock();
+    const id = window.setInterval(updateClock, 15000);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        updateAmbiente({ fogataMode: false });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [state.ambiente.fogataMode]);
+
+  const updateState = (
+    updater: (prev: PlanState) => PlanState,
+    syncToLan = true
+  ) => {
+    setState((prev) => {
+      const next: PlanState = {
+        ...updater(prev),
+        updatedAt: new Date().toISOString(),
+      };
+      if (syncToLan) {
+        lanSync.pushUpdate(next);
+      }
+      return next;
+    });
+  };
+
+  const updateAmbiente = (patch: Partial<AmbienteSettings>) => {
+    updateState(
+      (prev) => ({
+        ...prev,
+        ambiente: { ...prev.ambiente, ...patch },
+      }),
+      false
+    );
+  };
+
+  const handleCopyWifiUrl = async (url: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setWifiCopied(true);
+      window.setTimeout(() => setWifiCopied(false), 2200);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearSamples = () => {
+    updateState((prev) => clearSampleData(prev));
+    setSampleNotice('Ejemplos eliminados. Tus cambios se mantienen intactos.');
+    window.setTimeout(() => setSampleNotice(null), 3500);
+  };
+
+  const handleRestoreDefaults = () => {
+    const fresh = createDefaultPlanState();
+    updateState((prev) => ({
+      ...fresh,
+      envelopeOpened: true,
+      ambiente: prev.ambiente,
+    }));
+    setSampleNotice('Ejemplos iniciales cargados.');
+    window.setTimeout(() => setSampleNotice(null), 3000);
+  };
+
+  const fogataQuote =
+    FOGATA_QUOTES[new Date().getMinutes() % FOGATA_QUOTES.length];
+
+  const currentTabIndex = NAV_TABS.findIndex((t) => t.key === activeTab);
+  const prevTab = currentTabIndex > 0 ? NAV_TABS[currentTabIndex - 1] : null;
+  const nextTab =
+    currentTabIndex < NAV_TABS.length - 1
+      ? NAV_TABS[currentTabIndex + 1]
+      : null;
+
+  const goToTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className={`app-root ${state.ambiente.fogataMode ? 'is-fogata' : ''}`}>
+      {/* Fixed ambient canvas: 60 FPS snow, golden bokeh lights & fogata embers */}
+      <canvas
+        ref={snowCanvasRef}
+        className="snow-canvas-layer"
+        aria-hidden="true"
+      />
+
+      {/* Festive wax-sealed welcome card */}
+      {!state.envelopeOpened && (
+        <WelcomeEnvelope
+          onEnter={() =>
+            updateState((prev) => ({ ...prev, envelopeOpened: true }), false)
+          }
+        />
+      )}
+
+      {/* Top Navigation Bar */}
+      <header className="top-nav-shell">
+        <div className="top-nav-inner">
+          <div className="brand-cluster">
+            <button
+              type="button"
+              className="brand-seal-btn"
+              onClick={() =>
+                updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
+              }
+              title="Ver tarjeta de bienvenida"
+              aria-label="Abrir tarjeta de bienvenida de Navidad"
+            >
+              🎄
+            </button>
+            <div className="brand-copy">
+              <h1 className="brand-title">Navidad 2026 · Plan 2027</h1>
+              <span className="brand-sub">Gonza &amp; Anita</span>
+            </div>
+          </div>
+
+          <div className="nav-actions-right">
+            {lanSync.available && (
+              <div className="wifi-pill-wrap">
+                <button
+                  type="button"
+                  className={`btn-ghost-cream wifi-pill-btn ${
+                    lanSync.connected ? 'is-live' : ''
+                  }`}
+                  onClick={() => setWifiOpen((v) => !v)}
+                  aria-expanded={wifiOpen}
+                  data-testid="wifi-sync-btn"
+                >
+                  <span
+                    className={`wifi-dot ${lanSync.connected ? 'is-on' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Wi-Fi · {Math.max(1, lanSync.clientsCount)}{' '}
+                    {Math.max(1, lanSync.clientsCount) === 1
+                      ? 'equipo'
+                      : 'equipos'}
+                  </span>
+                </button>
+
+                {wifiOpen && (
+                  <div
+                    className="wifi-popover"
+                    role="region"
+                    aria-label="Sincronización local por Wi-Fi"
+                    data-testid="wifi-popover"
+                  >
+                    <div className="wifi-popover-head">
+                      <strong>📶 Sync Wi-Fi local</strong>
+                      <button
+                        type="button"
+                        className="btn-icon-cream"
+                        onClick={() => setWifiOpen(false)}
+                        aria-label="Cerrar panel Wi-Fi"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="wifi-popover-copy">
+                      Abre este link en el celular de Anita (mismo Wi-Fi) para
+                      editar juntos en tiempo real:
+                    </p>
+                    {lanSync.urls.length > 0 ? (
+                      <div className="wifi-url-row">
+                        <code data-testid="wifi-lan-url">
+                          {lanSync.urls[0]}
+                        </code>
+                        <button
+                          type="button"
+                          className="btn-gold btn-sm"
+                          onClick={() => handleCopyWifiUrl(lanSync.urls[0])}
+                        >
+                          {wifiCopied ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="wifi-popover-copy">
+                        Corre <code>npm run dev:wifi</code> para compartir en tu
+                        red local.
+                      </p>
+                    )}
+                    <span className="wifi-popover-meta">
+                      Estado:{' '}
+                      {lanSync.connected
+                        ? `Conectado (${lanSync.clientsCount} ${
+                            lanSync.clientsCount === 1
+                              ? 'dispositivo'
+                              : 'dispositivos'
+                          })`
+                        : 'Reconectando...'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn-gold export-cta-btn"
+              onClick={() => setExportOpen(true)}
+              data-testid="open-export-btn"
+            >
+              📤 Exportar (.md / Notion)
+            </button>
+          </div>
+        </div>
+
+        <nav className="tabs-rail" aria-label="Etapas del Plan 2027">
+          <div className="tabs-rail-inner">
+            {NAV_TABS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                className={`nav-tab-btn ${activeTab === tab.key ? 'is-active' : ''}`}
+                aria-current={activeTab === tab.key ? 'page' : undefined}
+                onClick={() => goToTab(tab.key)}
+                data-testid={`nav-tab-${tab.key}`}
+              >
+                <span className="nav-step-num">{tab.step}</span>
+                <span aria-hidden="true">{tab.emoji}</span>
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+      </header>
+
+      {/* Main Content Workspace */}
+      <main className="workspace-main">
+        {showSampleBanner && (
+          <div className="sample-banner" role="region" aria-label="Ejemplos iniciales">
+            <span>
+              Ejemplos de muestra activos. Limpiarlos mantiene todo lo que ya editaste.
+            </span>
+            <button
+              type="button"
+              className="btn-ghost-cream btn-sm"
+              onClick={handleClearSamples}
+              data-testid="clear-samples-btn"
+            >
+              Limpiar ejemplos
+            </button>
+          </div>
+        )}
+
+        {sampleNotice && (
+          <div className="inline-notice-banner" role="status">
+            {sampleNotice}
+          </div>
+        )}
+
+        {activeTab === 'recap' && (
+          <Recap2026View
+            recap={state.recap}
+            onChange={(nextRecap) =>
+              updateState((prev) => ({ ...prev, recap: nextRecap }))
+            }
+          />
+        )}
+
+        {activeTab === 'goals' && (
+          <Goals2027View
+            goals={state.goals}
+            onChange={(nextGoals) =>
+              updateState((prev) => ({ ...prev, goals: nextGoals }))
+            }
+          />
+        )}
+
+        {activeTab === 'trips' && (
+          <Trips2027View
+            trips={state.trips}
+            monthAnchors={state.monthAnchors}
+            onTripsChange={(nextTrips) =>
+              updateState((prev) => ({ ...prev, trips: nextTrips }))
+            }
+            onAnchorsChange={(nextAnchors) =>
+              updateState((prev) => ({ ...prev, monthAnchors: nextAnchors }))
+            }
+          />
+        )}
+
+        {activeTab === 'wishes' && (
+          <WishesJarView
+            wishes={state.wishes}
+            onChange={(nextWishes) =>
+              updateState((prev) => ({ ...prev, wishes: nextWishes }))
+            }
+          />
+        )}
+
+        {activeTab === 'games' && (
+          <GamesView
+            ruletaDecks={state.ruletaDecks}
+            triviaQuestions={state.triviaQuestions}
+            triviaSession={state.triviaSession}
+            onDecksChange={(nextDecks) =>
+              updateState((prev) => ({ ...prev, ruletaDecks: nextDecks }))
+            }
+            onQuestionsChange={(nextQuestions) =>
+              updateState((prev) => ({
+                ...prev,
+                triviaQuestions: nextQuestions,
+              }))
+            }
+            onTriviaSessionChange={(nextSession) =>
+              updateState((prev) => ({ ...prev, triviaSession: nextSession }))
+            }
+          />
+        )}
+
+        {/* Stage-by-stage progression bar */}
+        <nav className="stage-nav-bar" aria-label="Avance entre etapas">
+          {prevTab ? (
+            <button
+              type="button"
+              className="btn-ghost-cream"
+              onClick={() => goToTab(prevTab.key)}
+              data-testid="stage-prev-btn"
+            >
+              ← {prevTab.step}. {prevTab.label}
+            </button>
+          ) : (
+            <span className="stage-nav-spacer" aria-hidden="true" />
+          )}
+
+          <span className="stage-nav-counter">
+            Etapa {currentTabIndex + 1} de {NAV_TABS.length}
+          </span>
+
+          {nextTab ? (
+            <button
+              type="button"
+              className="btn-gold"
+              onClick={() => goToTab(nextTab.key)}
+              data-testid="stage-next-btn"
+            >
+              Siguiente: {nextTab.step}. {nextTab.label} →
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-gold"
+              onClick={() => setExportOpen(true)}
+              data-testid="stage-export-btn"
+            >
+              📤 Exportar Plan 2027 →
+            </button>
+          )}
+        </nav>
+
+        <footer className="workspace-footer">
+          <span>Navidad 2026 · Gonza &amp; Anita</span>
+          <div className="footer-links">
+            <button
+              type="button"
+              className="btn-link-cream"
+              onClick={() =>
+                updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
+              }
+            >
+              Ver tarjeta
+            </button>
+            {!showSampleBanner && (
+              <button
+                type="button"
+                className="btn-link-cream"
+                onClick={handleRestoreDefaults}
+              >
+                Cargar ejemplos
+              </button>
+            )}
+          </div>
+        </footer>
+      </main>
+
+      {/* Subtle Floating Ambiente Pill */}
+      <div className={`ambiente-dock ${ambienteOpen ? 'is-open' : ''}`}>
+        {ambienteOpen && (
+          <div
+            className="ambiente-popover"
+            role="region"
+            aria-label="Controles de ambiente navideño"
+          >
+            <div className="ambiente-pop-head">
+              <strong>🕯️ Ambiente navideño</strong>
+              <button
+                type="button"
+                className="btn-icon-cream"
+                onClick={() => setAmbienteOpen(false)}
+                aria-label="Cerrar panel de ambiente"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="ambiente-toggles">
+              <button
+                type="button"
+                className={`amb-toggle-btn ${
+                  state.ambiente.snowEnabled ? 'is-on' : ''
+                }`}
+                onClick={() =>
+                  updateAmbiente({ snowEnabled: !state.ambiente.snowEnabled })
+                }
+                aria-pressed={state.ambiente.snowEnabled}
+              >
+                <span>❄️ Nieve &amp; luces</span>
+                <span>{state.ambiente.snowEnabled ? 'On' : 'Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`amb-toggle-btn ${
+                  state.ambiente.fireplaceEnabled ? 'is-on' : ''
+                }`}
+                onClick={() =>
+                  updateAmbiente({
+                    fireplaceEnabled: !state.ambiente.fireplaceEnabled,
+                    muted: false,
+                  })
+                }
+                aria-pressed={state.ambiente.fireplaceEnabled}
+              >
+                <span>🔥 Chimenea</span>
+                <span>{state.ambiente.fireplaceEnabled ? 'On' : 'Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`amb-toggle-btn ${
+                  state.ambiente.chimesEnabled ? 'is-on' : ''
+                }`}
+                onClick={() =>
+                  updateAmbiente({
+                    chimesEnabled: !state.ambiente.chimesEnabled,
+                    muted: false,
+                  })
+                }
+                aria-pressed={state.ambiente.chimesEnabled}
+              >
+                <span>🔔 Campanitas suaves</span>
+                <span>{state.ambiente.chimesEnabled ? 'On' : 'Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`amb-toggle-btn ${
+                  state.ambiente.fogataMode ? 'is-on' : ''
+                }`}
+                onClick={() => {
+                  updateAmbiente({ fogataMode: true, fireplaceEnabled: true });
+                  setAmbienteOpen(false);
+                }}
+              >
+                <span>🪵 Modo Fogata</span>
+                <span>Abrir</span>
+              </button>
+            </div>
+
+            <div className="ambiente-volume-row">
+              <button
+                type="button"
+                className="btn-icon-cream"
+                onClick={() =>
+                  updateAmbiente({ muted: !state.ambiente.muted })
+                }
+                aria-label={
+                  state.ambiente.muted ? 'Activar sonido' : 'Silenciar sonido'
+                }
+                title={state.ambiente.muted ? 'Activar sonido' : 'Silenciar'}
+              >
+                {state.ambiente.muted ? '🔇' : '🔊'}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={state.ambiente.muted ? 0 : state.ambiente.volume}
+                aria-label="Volumen del audio de ambiente"
+                onChange={(e) =>
+                  updateAmbiente({
+                    volume: Number(e.target.value),
+                    muted: Number(e.target.value) === 0,
+                  })
+                }
+              />
+              <span className="vol-pct">
+                {state.ambiente.muted
+                  ? '0%'
+                  : `${Math.round(state.ambiente.volume * 100)}%`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="ambiente-pill-trigger"
+          onClick={() => setAmbienteOpen((o) => !o)}
+          aria-expanded={ambienteOpen}
+          data-testid="ambiente-pill-btn"
+        >
+          <span>🕯️ Ambiente</span>
+          <span className="ambiente-dots" aria-hidden="true">
+            {state.ambiente.snowEnabled && <i className="dot-snow" />}
+            {(state.ambiente.fireplaceEnabled || state.ambiente.chimesEnabled) &&
+              !state.ambiente.muted && <i className="dot-fire" />}
+          </span>
+        </button>
+      </div>
+
+      {/* Modo Fogata Screensaver Overlay */}
+      {state.ambiente.fogataMode && (
+        <div
+          className="fogata-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Modo Fogata de Navidad"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              updateAmbiente({ fogataMode: false });
+            }
+          }}
+        >
+          <div className="fogata-card">
+            <span className="section-pill">🪵 Modo Fogata · Navidad 2026</span>
+            <div className="fogata-clock">{clockText || '24 Dic'}</div>
+            <h2>Gonza &amp; Anita</h2>
+            <p className="fogata-quote">{fogataQuote}</p>
+            <div className="fogata-controls">
+              <button
+                type="button"
+                className="btn-ghost-cream"
+                onClick={() =>
+                  updateAmbiente({
+                    fireplaceEnabled: !state.ambiente.fireplaceEnabled,
+                  })
+                }
+              >
+                {state.ambiente.fireplaceEnabled
+                  ? '🔥 Chimenea: On'
+                  : '🔥 Chimenea: Off'}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost-cream"
+                onClick={() =>
+                  updateAmbiente({
+                    chimesEnabled: !state.ambiente.chimesEnabled,
+                  })
+                }
+              >
+                {state.ambiente.chimesEnabled
+                  ? '🔔 Campanitas: On'
+                  : '🔔 Campanitas: Off'}
+              </button>
+              <button
+                type="button"
+                className="btn-gold"
+                onClick={() => updateAmbiente({ fogataMode: false })}
+              >
+                ← Volver
+              </button>
+            </div>
+            <span className="fogata-hint">Esc para salir</span>
+          </div>
+        </div>
+      )}
+
+      {/* Notion & GitHub Export Modal */}
+      <ExportModal
+        isOpen={exportOpen}
+        state={state}
+        onClose={() => setExportOpen(false)}
+        onImportState={(restored) => {
+          updateState(() => ({
+            ...restored,
+            envelopeOpened: true,
+          }));
+        }}
+      />
+    </div>
+  );
+}

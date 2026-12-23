@@ -1,0 +1,231 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const STATE_FILE = '.local-plan-state.json';
+
+function getLanUrls(port) {
+  const interfaces = os.networkInterfaces();
+  const candidates = [];
+
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (!list) continue;
+    for (const info of list) {
+      if (info.family !== 'IPv4' || info.internal) continue;
+      const lower = name.toLowerCase();
+      // Deprioritize virtual adapters (Docker, WSL, Hyper-V, VPN)
+      const isVirtual =
+        lower.includes('vethernet') ||
+        lower.includes('wsl') ||
+        lower.includes('docker') ||
+        lower.includes('vmware') ||
+        lower.includes('virtual') ||
+        lower.includes('tailscale');
+      const isWifi = lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan');
+      const score = (isWifi ? 3 : 1) + (isVirtual ? -10 : 0) + (info.address.startsWith('192.168.') ? 2 : 0);
+      candidates.push({ url: `http://${info.address}:${port}`, score });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return [...new Set(candidates.map((c) => c.url))];
+}
+
+function readPersistedState(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return { revision: 0, state: null };
+    }
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && parsed.state) {
+      return {
+        revision: Number(parsed.revision) || 1,
+        state: parsed.state,
+      };
+    }
+  } catch {
+    // Ignore corrupted local sync file and start fresh
+  }
+  return { revision: 0, state: null };
+}
+
+function writePersistedState(filePath, payload) {
+  const json = JSON.stringify(payload, null, 2);
+  const tmpPath = `${filePath}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, json, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      fs.writeFileSync(filePath, json, 'utf8');
+    } catch {
+      // Ignore write failures cleanly
+    }
+  }
+}
+
+function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(JSON.parse(text));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function lanSyncPlugin() {
+  return {
+    name: 'vite-lan-sync',
+    apply: 'serve',
+    configureServer(server) {
+      const stateFilePath = path.resolve(process.cwd(), STATE_FILE);
+      let { revision, state: sharedState } = readPersistedState(stateFilePath);
+
+      /** @type {Map<string, import('node:http').ServerResponse>} */
+      const clients = new Map();
+
+      const sendEvent = (res, eventName, data) => {
+        try {
+          res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          // Broken pipe cleaned up on close
+        }
+      };
+
+      const broadcast = (eventName, data, excludeClientId = null) => {
+        for (const [id, res] of clients.entries()) {
+          if (excludeClientId && id === excludeClientId) continue;
+          sendEvent(res, eventName, data);
+        }
+      };
+
+      const getActivePort = () => {
+        const addr = server.httpServer?.address();
+        if (addr && typeof addr === 'object' && addr.port) {
+          return addr.port;
+        }
+        return server.config.server.port || 5173;
+      };
+
+      server.httpServer?.once('listening', () => {
+        const port = getActivePort();
+        const urls = getLanUrls(port);
+        if (urls.length > 0 && server.config.server.host) {
+          console.log(`\n  📶 Wi-Fi Sync activo → Abrir en otro dispositivo: ${urls[0]}\n`);
+        }
+      });
+
+      server.middlewares.use(async (req, res, next) => {
+        const urlObj = new URL(req.url || '/', 'http://localhost');
+        const pathname = urlObj.pathname;
+
+        if (!pathname.startsWith('/api/sync/')) {
+          return next();
+        }
+
+        if (pathname === '/api/sync/info' && req.method === 'GET') {
+          const port = getActivePort();
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(
+            JSON.stringify({
+              enabled: true,
+              urls: getLanUrls(port),
+              clients: clients.size,
+              revision,
+            })
+          );
+          return;
+        }
+
+        if (pathname === '/api/sync/state' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify({ revision, state: sharedState }));
+          return;
+        }
+
+        if (pathname === '/api/sync/state' && req.method === 'PUT') {
+          try {
+            const body = await readJsonBody(req);
+            if (!body || typeof body !== 'object' || !body.state || typeof body.state !== 'object') {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: 'Estado inválido' }));
+              return;
+            }
+            const senderId = typeof body.clientId === 'string' ? body.clientId : null;
+            revision += 1;
+            sharedState = body.state;
+            writePersistedState(stateFilePath, {
+              revision,
+              updatedAt: new Date().toISOString(),
+              state: sharedState,
+            });
+            broadcast('state', { revision, senderId, state: sharedState }, senderId);
+
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ ok: true, revision }));
+          } catch {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'No se pudo procesar el JSON' }));
+          }
+          return;
+        }
+
+        if (pathname === '/api/sync/events' && req.method === 'GET') {
+          const clientId =
+            urlObj.searchParams.get('clientId') ||
+            `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+
+          clients.set(clientId, res);
+          sendEvent(res, 'connected', { revision, clients: clients.size });
+          broadcast('clients', { clients: clients.size }, clientId);
+
+          const heartbeat = setInterval(() => {
+            try {
+              res.write(': ping\n\n');
+            } catch {
+              clearInterval(heartbeat);
+            }
+          }, 25000);
+
+          req.on('close', () => {
+            clearInterval(heartbeat);
+            clients.delete(clientId);
+            broadcast('clients', { clients: clients.size });
+          });
+          return;
+        }
+
+        res.statusCode = 404;
+        res.end('Not Found');
+      });
+    },
+  };
+}

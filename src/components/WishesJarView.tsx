@@ -1,0 +1,710 @@
+import { FormEvent, useState } from 'react';
+import {
+  generateId,
+  PEOPLE,
+  WISH_CATEGORIES,
+} from '../data/defaultData';
+import { Person, WishCategory, WishStar } from '../types/plan';
+
+interface WishesJarViewProps {
+  wishes: WishStar[];
+  onChange: (next: WishStar[]) => void;
+}
+
+function pickStarPosition(existingCount: number): {
+  x: number;
+  y: number;
+  rotation: number;
+  scale: number;
+} {
+  // Deterministic pleasing spread inside jar glass bounds (x: 24..76, y: 36..80)
+  const slots = [
+    { x: 34, y: 68 },
+    { x: 64, y: 72 },
+    { x: 48, y: 54 },
+    { x: 38, y: 42 },
+    { x: 60, y: 46 },
+    { x: 28, y: 56 },
+    { x: 70, y: 60 },
+    { x: 50, y: 76 },
+    { x: 45, y: 38 },
+    { x: 66, y: 38 },
+    { x: 32, y: 78 },
+    { x: 55, y: 62 },
+  ];
+  const base = slots[existingCount % slots.length];
+  const jitterX = ((existingCount * 17) % 9) - 4;
+  const jitterY = ((existingCount * 13) % 7) - 3;
+  return {
+    x: Math.max(24, Math.min(76, base.x + jitterX)),
+    y: Math.max(35, Math.min(82, base.y + jitterY)),
+    rotation: (((existingCount * 31) % 36) - 18),
+    scale: 0.92 + ((existingCount * 7) % 18) / 100,
+  };
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = test;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function drawCanvasStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  points = 5
+) {
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / points - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
+  const [text, setText] = useState('');
+  const [author, setAuthor] = useState<Person>('Los dos');
+  const [category, setCategory] = useState<WishCategory>('Amor');
+  const [selectedId, setSelectedId] = useState<string | null>(
+    wishes[0]?.id ?? null
+  );
+  const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const [downloadingPng, setDownloadingPng] = useState(false);
+
+  const selectedWish =
+    wishes.find((w) => w.id === selectedId) ?? wishes[0] ?? null;
+
+  const handleAddWish = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const pos = pickStarPosition(wishes.length);
+    const newStar: WishStar = {
+      id: generateId('wish'),
+      text: trimmed,
+      author,
+      category,
+      createdAt: new Date().toISOString().slice(0, 10),
+      ...pos,
+      isSample: false,
+    };
+    onChange([...wishes, newStar]);
+    setSelectedId(newStar.id);
+    setJustAddedId(newStar.id);
+    setText('');
+    window.setTimeout(() => setJustAddedId(null), 900);
+  };
+
+  const deleteWish = (id: string) => {
+    const next = wishes.filter((w) => w.id !== id);
+    onChange(next);
+    if (selectedId === id) {
+      setSelectedId(next[0]?.id ?? null);
+    }
+  };
+
+  const pickRandomWish = () => {
+    if (wishes.length === 0) return;
+    if (wishes.length === 1) {
+      setSelectedId(wishes[0].id);
+      return;
+    }
+    const pool = wishes.filter((w) => w.id !== selectedWish?.id);
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    setSelectedId(chosen.id);
+  };
+
+  const handleDownloadPostcard = () => {
+    setDownloadingPng(true);
+    try {
+      const width = 1200;
+      const height = 1500;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Deep midnight pine gradient backdrop
+      const bg = ctx.createLinearGradient(0, 0, 0, height);
+      bg.addColorStop(0, '#0E2923');
+      bg.addColorStop(0.55, '#15382F');
+      bg.addColorStop(1, '#0C221D');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
+
+      // Soft golden bokeh circles
+      const bokehCoords = [
+        [140, 150, 72],
+        [1040, 180, 88],
+        [240, 420, 56],
+        [980, 480, 64],
+        [600, 390, 210],
+      ];
+      bokehCoords.forEach(([bx, by, br]) => {
+        const g = ctx.createRadialGradient(bx, by, 4, bx, by, br);
+        g.addColorStop(0, 'rgba(223, 177, 91, 0.24)');
+        g.addColorStop(1, 'rgba(223, 177, 91, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Double gold festive frame
+      ctx.strokeStyle = '#DFB15B';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(42, 42, width - 84, height - 84);
+      ctx.strokeStyle = 'rgba(223, 177, 91, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(56, 56, width - 112, height - 112);
+
+      // Header typography
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#DFB15B';
+      ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText('✦  NAVIDAD 2026  ·  GONZA & ANITA  ✦', width / 2, 122);
+
+      ctx.fillStyle = '#FDF7EC';
+      ctx.font = 'bold 56px Georgia, "Palatino Linotype", serif';
+      ctx.fillText('Cápsula de Deseos 2027', width / 2, 194);
+
+      ctx.fillStyle = '#E8CF96';
+      ctx.font = 'italic 30px Georgia, "Palatino Linotype", serif';
+      ctx.fillText('Gonza & Anita', width / 2, 240);
+
+      // Illustrated glowing glass jar
+      const jarCx = width / 2;
+      const jarTop = 290;
+      const jarW = 290;
+      const jarH = 315;
+
+      // Inner warm glow
+      const jarGlow = ctx.createRadialGradient(
+        jarCx,
+        jarTop + jarH * 0.6,
+        15,
+        jarCx,
+        jarTop + jarH * 0.6,
+        175
+      );
+      jarGlow.addColorStop(0, 'rgba(246, 206, 114, 0.42)');
+      jarGlow.addColorStop(1, 'rgba(246, 206, 114, 0)');
+      ctx.fillStyle = jarGlow;
+      ctx.beginPath();
+      ctx.arc(jarCx, jarTop + jarH * 0.58, 175, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jar body
+      ctx.fillStyle = 'rgba(253, 247, 236, 0.1)';
+      ctx.strokeStyle = 'rgba(253, 247, 236, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(jarCx - jarW / 2, jarTop + 44, jarW, jarH - 44, 52);
+      ctx.fill();
+      ctx.stroke();
+
+      // Gold lid
+      ctx.fillStyle = '#DFB15B';
+      ctx.beginPath();
+      ctx.roundRect(jarCx - 98, jarTop, 196, 36, 12);
+      ctx.fill();
+
+      // Cranberry ribbon
+      ctx.fillStyle = '#A63434';
+      ctx.fillRect(jarCx - 104, jarTop + 36, 208, 18);
+
+      // Origami stars inside jar
+      const starsToDraw = wishes.slice(0, 14);
+      starsToDraw.forEach((star, idx) => {
+        const sx = jarCx - jarW / 2 + 46 + ((star.x - 20) / 60) * (jarW - 92);
+        const sy = jarTop + 88 + ((star.y - 30) / 55) * (jarH - 120);
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate((star.rotation * Math.PI) / 180);
+        drawCanvasStar(ctx, 0, 0, 17 + (idx % 3) * 2, 8, 5);
+        ctx.fillStyle = idx % 2 === 0 ? '#F3CE78' : '#DFB15B';
+        ctx.fill();
+        ctx.strokeStyle = '#FFF5D6';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Warm cream parchment card with wishes
+      const cardX = 96;
+      const cardY = 646;
+      const cardW = width - 192;
+      const cardH = 720;
+
+      ctx.fillStyle = '#FDF7EC';
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+      ctx.fill();
+      ctx.strokeStyle = '#DFB15B';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#163B32';
+      ctx.font = 'bold 28px Georgia, "Palatino Linotype", serif';
+      ctx.fillText(
+        `Nuestras estrellas guardadas (${wishes.length})`,
+        cardX + 46,
+        cardY + 58
+      );
+
+      ctx.strokeStyle = 'rgba(22, 59, 50, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cardX + 46, cardY + 76);
+      ctx.lineTo(cardX + cardW - 46, cardY + 76);
+      ctx.stroke();
+
+      let cursorY = cardY + 120;
+      const maxY = cardY + cardH - 42;
+      const shownWishes = wishes.slice(0, 7);
+
+      if (shownWishes.length === 0) {
+        ctx.fillStyle = '#4A635B';
+        ctx.font = 'italic 24px Georgia, serif';
+        ctx.fillText(
+          'Cápsula lista para los deseos del 2027.',
+          cardX + 46,
+          cursorY + 20
+        );
+      } else {
+        shownWishes.forEach((w) => {
+          if (cursorY > maxY - 56) return;
+          // Star bullet
+          drawCanvasStar(ctx, cardX + 60, cursorY - 7, 10, 4.5, 5);
+          ctx.fillStyle = '#DFB15B';
+          ctx.fill();
+
+          ctx.fillStyle = '#142F27';
+          ctx.font = '500 22px "Segoe UI", system-ui, sans-serif';
+          const wrapped = wrapCanvasText(
+            ctx,
+            `“${w.text}”`,
+            cardW - 135
+          ).slice(0, 2);
+          wrapped.forEach((line, li) => {
+            ctx.fillText(line, cardX + 84, cursorY + li * 28);
+          });
+
+          ctx.fillStyle = '#8F3030';
+          ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText(
+            `${w.author}  ·  ${w.category}`,
+            cardX + 84,
+            cursorY + wrapped.length * 28 + 2
+          );
+          cursorY += wrapped.length * 28 + 38;
+        });
+
+        if (wishes.length > shownWishes.length) {
+          ctx.fillStyle = '#4A635B';
+          ctx.font = 'italic 19px Georgia, serif';
+          ctx.fillText(
+            `+ ${wishes.length - shownWishes.length} deseos más guardados en nuestra cápsula...`,
+            cardX + 84,
+            Math.min(cursorY + 8, maxY)
+          );
+        }
+      }
+
+      // Footer
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#E8CF96';
+      ctx.font = 'italic 22px Georgia, "Palatino Linotype", serif';
+      ctx.fillText(
+        'Navidad 2026 · Gonza & Anita',
+        width / 2,
+        height - 76
+      );
+
+      const triggerDownload = (url: string, revoke: boolean) => {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'postal-deseos-2027-gonza-anita.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        if (revoke) {
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      };
+
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob((blob) => {
+          if (blob) {
+            triggerDownload(URL.createObjectURL(blob), true);
+          } else {
+            triggerDownload(canvas.toDataURL('image/png'), false);
+          }
+          setDownloadingPng(false);
+        }, 'image/png');
+      } else {
+        triggerDownload(canvas.toDataURL('image/png'), false);
+        setDownloadingPng(false);
+      }
+    } catch {
+      setDownloadingPng(false);
+    }
+  };
+
+  return (
+    <div className="section-stack">
+      <header className="section-intro">
+        <span className="section-pill">Etapa 4 · Deseos 2027</span>
+        <h2>Cápsula de Deseos 2027</h2>
+        <p>
+          Deseos e intenciones para el próximo año. Toca cualquier estrella para leerla.
+        </p>
+      </header>
+
+      <div className="wishes-layout">
+        {/* Left: Glowing Christmas Glass Jar */}
+        <section className="jar-stage-card" aria-label="Frasco navideño de deseos 2027">
+          <div className="jar-top-actions">
+            <span className="jar-counter-pill">
+              ⭐ {wishes.length} {wishes.length === 1 ? 'estrella' : 'estrellas'}
+            </span>
+            <div className="jar-btn-row">
+              <button
+                type="button"
+                className="btn-ghost-cream btn-sm"
+                onClick={pickRandomWish}
+                disabled={wishes.length === 0}
+              >
+                ✨ Sacar al azar
+              </button>
+              <button
+                type="button"
+                className="btn-gold btn-sm"
+                onClick={handleDownloadPostcard}
+                disabled={downloadingPng}
+              >
+                {downloadingPng ? 'Generando...' : '📸 Guardar postal PNG'}
+              </button>
+            </div>
+          </div>
+
+          <div className="jar-visual-wrap">
+            {/* Handcrafted SVG Christmas Glass Jar */}
+            <svg
+              className="jar-svg"
+              viewBox="0 0 320 390"
+              aria-hidden="true"
+            >
+              <defs>
+                <radialGradient id="jarWarmGlow" cx="50%" cy="62%" r="48%">
+                  <stop offset="0%" stopColor="#F8D882" stopOpacity="0.45" />
+                  <stop offset="60%" stopColor="#DFB15B" stopOpacity="0.14" />
+                  <stop offset="100%" stopColor="#0E2923" stopOpacity="0" />
+                </radialGradient>
+                <linearGradient id="lidGold" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#B88836" />
+                  <stop offset="45%" stopColor="#F1CC7B" />
+                  <stop offset="100%" stopColor="#B88836" />
+                </linearGradient>
+                <linearGradient id="glassTint" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#FDF7EC" stopOpacity="0.24" />
+                  <stop offset="50%" stopColor="#DFB15B" stopOpacity="0.06" />
+                  <stop offset="100%" stopColor="#FDF7EC" stopOpacity="0.16" />
+                </linearGradient>
+              </defs>
+
+              {/* Soft golden halo behind jar */}
+              <circle cx="160" cy="225" r="146" fill="url(#jarWarmGlow)" />
+
+              {/* Decorative fairy twinkle dots */}
+              <circle cx="48" cy="110" r="3" fill="#F5D487" opacity="0.7" />
+              <circle cx="274" cy="130" r="2.5" fill="#F5D487" opacity="0.65" />
+              <circle cx="38" cy="272" r="2" fill="#FDF7EC" opacity="0.55" />
+              <circle cx="284" cy="255" r="3" fill="#F5D487" opacity="0.6" />
+
+              {/* Jar Lid */}
+              <rect x="92" y="24" width="136" height="28" rx="10" fill="url(#lidGold)" />
+              <rect x="104" y="50" width="112" height="14" rx="4" fill="#9D7128" />
+
+              {/* Spiced Cranberry Ribbon & Bow */}
+              <rect x="96" y="60" width="128" height="16" rx="6" fill="#A63434" />
+              <path
+                d="M160 68 C142 50, 120 58, 130 74 C136 82, 152 76, 160 68 Z"
+                fill="#C44242"
+              />
+              <path
+                d="M160 68 C178 50, 200 58, 190 74 C184 82, 168 76, 160 68 Z"
+                fill="#C44242"
+              />
+              <circle cx="160" cy="68" r="7" fill="#DFB15B" />
+
+              {/* Jar Glass Body */}
+              <path
+                d="M96 76 C70 90, 52 114, 52 152 L52 316 C52 348, 76 368, 110 368 L210 368 C244 368, 268 348, 268 316 L268 152 C268 114, 250 90, 224 76 Z"
+                fill="url(#glassTint)"
+                stroke="rgba(253, 247, 236, 0.58)"
+                strokeWidth="3"
+              />
+
+              {/* Glass shine highlights */}
+              <path
+                d="M74 146 L74 304 C74 320, 82 334, 96 340"
+                fill="none"
+                stroke="rgba(253, 247, 236, 0.38)"
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M248 164 L248 258"
+                fill="none"
+                stroke="rgba(253, 247, 236, 0.22)"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+
+              {/* Tiny hanging kraft label */}
+              <g transform="translate(212, 82) rotate(12)">
+                <rect
+                  x="0"
+                  y="0"
+                  width="54"
+                  height="28"
+                  rx="6"
+                  fill="#FDF7EC"
+                  stroke="#DFB15B"
+                  strokeWidth="1.5"
+                />
+                <text
+                  x="27"
+                  y="18"
+                  textAnchor="middle"
+                  fontSize="10.5"
+                  fontWeight="700"
+                  fill="#163B32"
+                >
+                  2027 ✨
+                </text>
+              </g>
+            </svg>
+
+            {/* Interactive Origami Stars positioned inside the jar */}
+            <div className="jar-stars-layer">
+              {wishes.map((star, idx) => {
+                const isSelected = selectedWish?.id === star.id;
+                const isNew = justAddedId === star.id;
+                return (
+                  <button
+                    key={star.id}
+                    type="button"
+                    className={`origami-star-btn ${isSelected ? 'is-selected' : ''} ${
+                      isNew ? 'is-dropping' : ''
+                    }`}
+                    style={{
+                      left: `${star.x}%`,
+                      top: `${star.y}%`,
+                      transform: `translate(-50%, -50%) rotate(${star.rotation}deg) scale(${
+                        isSelected ? star.scale * 1.24 : star.scale
+                      })`,
+                      animationDelay: `${(idx % 5) * 0.45}s`,
+                    }}
+                    onClick={() => setSelectedId(star.id)}
+                    aria-label={`Abrir deseo de ${star.author}: ${star.text}`}
+                    title={`${star.author} · ${star.category}`}
+                  >
+                    <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+                      <polygon
+                        points="24,3 30,17 45,18 33.5,28 37,43 24,35 11,43 14.5,28 3,18 18,17"
+                        fill={isSelected ? '#FFE394' : '#DFB15B'}
+                        stroke="#FFF7DE"
+                        strokeWidth="2"
+                      />
+                      {/* Origami fold facets */}
+                      <path
+                        d="M24 3 L24 35 M3 18 L33.5 28 M45 18 L14.5 28"
+                        stroke="rgba(130, 82, 18, 0.35)"
+                        strokeWidth="1.2"
+                      />
+                    </svg>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Revealed Wish Card */}
+          <div className="wish-reveal-box" data-testid="revealed-wish-card">
+            {selectedWish ? (
+              <>
+                <div className="wish-reveal-meta">
+                  <span
+                    className={`person-pill person-${selectedWish.author
+                      .toLowerCase()
+                      .replace(' ', '-')}`}
+                  >
+                    {selectedWish.author}
+                  </span>
+                  <span className="wish-cat-pill">✦ {selectedWish.category}</span>
+                  {selectedWish.isSample && (
+                    <span className="sample-tag">Ejemplo</span>
+                  )}
+                </div>
+                <blockquote className="wish-reveal-quote">
+                  “{selectedWish.text}”
+                </blockquote>
+                <div className="wish-reveal-footer">
+                  <span className="wish-date">Guardado en nuestra cápsula 2027</span>
+                  <button
+                    type="button"
+                    className="btn-icon-soft btn-danger-soft"
+                    onClick={() => deleteWish(selectedWish.id)}
+                    title="Quitar este deseo"
+                    aria-label="Eliminar deseo seleccionado"
+                  >
+                    🗑️ Quitar
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="wish-empty-reveal">
+                Sin estrellas aún. Agrega el primer deseo al lado.
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Right: Composer + All Stars Directory */}
+        <div className="wishes-side-col">
+          <section className="notebook-card">
+            <h3>✨ Nueva estrella</h3>
+            <p className="card-subtitle">
+              Agrega un deseo o intención para el 2027.
+            </p>
+
+            <form className="wish-form" onSubmit={handleAddWish}>
+              <label className="field-block">
+                <span>Deseo 2027</span>
+                <textarea
+                  rows={3}
+                  className="textarea-paper"
+                  placeholder="Ej: Concretar ese viaje pendiente o tener más domingos tranquilos..."
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  required
+                />
+              </label>
+
+              <div className="wish-form-row">
+                <label className="field-block field-grow">
+                  <span>¿De quién es?</span>
+                  <div className="segmented-inline">
+                    {PEOPLE.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`seg-btn ${author === p ? 'is-active' : ''}`}
+                        onClick={() => setAuthor(p)}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </label>
+              </div>
+
+              <div className="field-block">
+                <span>Categoría</span>
+                <div className="wish-cat-grid">
+                  {WISH_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`filter-pill-sm ${
+                        category === cat ? 'is-active' : ''
+                      }`}
+                      onClick={() => setCategory(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button type="submit" className="btn-gold btn-full">
+                ⭐ Guardar estrella
+              </button>
+            </form>
+          </section>
+
+          <section className="notebook-card">
+            <div className="card-header-row">
+              <h3>📜 Estrellas guardadas ({wishes.length})</h3>
+            </div>
+            {wishes.length === 0 ? (
+              <div className="empty-notebook">Sin deseos guardados aún.</div>
+            ) : (
+              <ul className="wish-list-compact">
+                {wishes.map((w) => (
+                  <li
+                    key={w.id}
+                    className={`wish-list-item ${
+                      selectedWish?.id === w.id ? 'is-selected' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      className="wish-list-select"
+                      onClick={() => setSelectedId(w.id)}
+                    >
+                      <span className="wish-list-star" aria-hidden="true">
+                        ⭐
+                      </span>
+                      <div className="wish-list-copy">
+                        <span className="wish-list-text">{w.text}</span>
+                        <span className="wish-list-meta">
+                          {w.author} · {w.category}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon-soft btn-danger-soft"
+                      onClick={() => deleteWish(w.id)}
+                      aria-label={`Eliminar deseo: ${w.text}`}
+                    >
+                      🗑️
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
