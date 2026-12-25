@@ -52,6 +52,12 @@ function makeInitialSlots(): Record<GoalCategory, SlotDefaults> {
       priority: 'clave',
       quarter: 'Q1',
     },
+    social: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'importante',
+      quarter: 'Q1',
+    },
     finanzas: {
       id: generateId('goal'),
       owner: 'Los dos',

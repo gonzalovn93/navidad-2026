@@ -115,6 +115,12 @@ export const GOAL_CATEGORIES: Array<{
     subtitle: 'Tiempo con papás y planes familiares 2027.',
   },
   {
+    key: 'social',
+    emoji: '🥂',
+    label: 'Social & Amigos',
+    subtitle: 'Comunidad en la Bay, juntas y hostear en el depa.',
+  },
+  {
     key: 'finanzas',
     emoji: '💰',
     label: 'Finanzas',

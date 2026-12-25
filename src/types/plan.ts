@@ -44,6 +44,7 @@ export type GoalCategory =
   | 'salud'
   | 'relacion'
   | 'familia'
+  | 'social'
   | 'finanzas';
 
 export type GoalPriority = 'clave' | 'importante' | 'ojala';
