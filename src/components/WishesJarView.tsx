@@ -1,14 +1,16 @@
-import { FormEvent, useState } from 'react';
-import {
-  generateId,
-  PEOPLE,
-  WISH_CATEGORIES,
-} from '../data/defaultData';
+import { useState } from 'react';
+import { generateId, PEOPLE, WISH_CATEGORIES } from '../data/defaultData';
 import { Person, WishCategory, WishStar } from '../types/plan';
 
 interface WishesJarViewProps {
   wishes: WishStar[];
   onChange: (next: WishStar[]) => void;
+}
+
+interface WishSlot {
+  id: string;
+  author: Person;
+  category: WishCategory;
 }
 
 function pickStarPosition(existingCount: number): {
@@ -17,7 +19,6 @@ function pickStarPosition(existingCount: number): {
   rotation: number;
   scale: number;
 } {
-  // Deterministic pleasing spread inside jar glass bounds (x: 24..76, y: 36..80)
   const slots = [
     { x: 34, y: 68 },
     { x: 64, y: 72 },
@@ -38,7 +39,7 @@ function pickStarPosition(existingCount: number): {
   return {
     x: Math.max(24, Math.min(76, base.x + jitterX)),
     y: Math.max(35, Math.min(82, base.y + jitterY)),
-    rotation: (((existingCount * 31) % 36) - 18),
+    rotation: ((existingCount * 31) % 36) - 18,
     scale: 0.92 + ((existingCount * 7) % 18) / 100,
   };
 }
@@ -85,9 +86,11 @@ function drawCanvasStar(
 }
 
 export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
-  const [text, setText] = useState('');
-  const [author, setAuthor] = useState<Person>('Los dos');
-  const [category, setCategory] = useState<WishCategory>('Amor');
+  const [newSlot, setNewSlot] = useState<WishSlot>(() => ({
+    id: generateId('wish'),
+    author: 'Los dos',
+    category: 'Amor',
+  }));
   const [selectedId, setSelectedId] = useState<string | null>(
     wishes[0]?.id ?? null
   );
@@ -97,24 +100,32 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
   const selectedWish =
     wishes.find((w) => w.id === selectedId) ?? wishes[0] ?? null;
 
-  const handleAddWish = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = text.trim();
-    if (!trimmed) return;
+  const updateWish = (id: string, patch: Partial<WishStar>) => {
+    onChange(
+      wishes.map((w) =>
+        w.id === id ? { ...w, ...patch, isSample: false } : w
+      )
+    );
+  };
+
+  const promoteSlot = (initialText: string) => {
     const pos = pickStarPosition(wishes.length);
-    const newStar: WishStar = {
-      id: generateId('wish'),
-      text: trimmed,
-      author,
-      category,
+    const created: WishStar = {
+      id: newSlot.id,
+      text: initialText,
+      author: newSlot.author,
+      category: newSlot.category,
       createdAt: new Date().toISOString().slice(0, 10),
       ...pos,
       isSample: false,
     };
-    onChange([...wishes, newStar]);
-    setSelectedId(newStar.id);
-    setJustAddedId(newStar.id);
-    setText('');
+    onChange([...wishes, created]);
+    setSelectedId(created.id);
+    setJustAddedId(created.id);
+    setNewSlot((prev) => ({
+      ...prev,
+      id: generateId('wish'),
+    }));
     window.setTimeout(() => setJustAddedId(null), 900);
   };
 
@@ -148,7 +159,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      // Deep midnight pine gradient backdrop
       const bg = ctx.createLinearGradient(0, 0, 0, height);
       bg.addColorStop(0, '#0E2923');
       bg.addColorStop(0.55, '#15382F');
@@ -156,7 +166,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, width, height);
 
-      // Soft golden bokeh circles
       const bokehCoords = [
         [140, 150, 72],
         [1040, 180, 88],
@@ -174,7 +183,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
         ctx.fill();
       });
 
-      // Double gold festive frame
       ctx.strokeStyle = '#DFB15B';
       ctx.lineWidth = 4;
       ctx.strokeRect(42, 42, width - 84, height - 84);
@@ -182,7 +190,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(56, 56, width - 112, height - 112);
 
-      // Header typography
       ctx.textAlign = 'center';
       ctx.fillStyle = '#DFB15B';
       ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
@@ -196,13 +203,11 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.font = 'italic 30px Georgia, "Palatino Linotype", serif';
       ctx.fillText('Gonza & Anita', width / 2, 240);
 
-      // Illustrated glowing glass jar
       const jarCx = width / 2;
       const jarTop = 290;
       const jarW = 290;
       const jarH = 315;
 
-      // Inner warm glow
       const jarGlow = ctx.createRadialGradient(
         jarCx,
         jarTop + jarH * 0.6,
@@ -218,7 +223,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.arc(jarCx, jarTop + jarH * 0.58, 175, 0, Math.PI * 2);
       ctx.fill();
 
-      // Jar body
       ctx.fillStyle = 'rgba(253, 247, 236, 0.1)';
       ctx.strokeStyle = 'rgba(253, 247, 236, 0.55)';
       ctx.lineWidth = 4;
@@ -227,17 +231,14 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.fill();
       ctx.stroke();
 
-      // Gold lid
       ctx.fillStyle = '#DFB15B';
       ctx.beginPath();
       ctx.roundRect(jarCx - 98, jarTop, 196, 36, 12);
       ctx.fill();
 
-      // Cranberry ribbon
       ctx.fillStyle = '#A63434';
       ctx.fillRect(jarCx - 104, jarTop + 36, 208, 18);
 
-      // Origami stars inside jar
       const starsToDraw = wishes.slice(0, 14);
       starsToDraw.forEach((star, idx) => {
         const sx = jarCx - jarW / 2 + 46 + ((star.x - 20) / 60) * (jarW - 92);
@@ -254,7 +255,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
         ctx.restore();
       });
 
-      // Warm cream parchment card with wishes
       const cardX = 96;
       const cardY = 646;
       const cardW = width - 192;
@@ -299,7 +299,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       } else {
         shownWishes.forEach((w) => {
           if (cursorY > maxY - 56) return;
-          // Star bullet
           drawCanvasStar(ctx, cardX + 60, cursorY - 7, 10, 4.5, 5);
           ctx.fillStyle = '#DFB15B';
           ctx.fill();
@@ -336,15 +335,10 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
         }
       }
 
-      // Footer
       ctx.textAlign = 'center';
       ctx.fillStyle = '#E8CF96';
       ctx.font = 'italic 22px Georgia, "Palatino Linotype", serif';
-      ctx.fillText(
-        'Navidad 2026 · Gonza & Anita',
-        width / 2,
-        height - 76
-      );
+      ctx.fillText('Navidad 2026 · Gonza & Anita', width / 2, height - 76);
 
       const triggerDownload = (url: string, revoke: boolean) => {
         const a = document.createElement('a');
@@ -382,13 +376,17 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
         <span className="section-pill">Etapa 4 · Deseos 2027</span>
         <h2>Cápsula de Deseos 2027</h2>
         <p>
-          Deseos e intenciones para el próximo año. Toca cualquier estrella para leerla.
+          Escribe directo cualquier deseo — cae automáticamente como estrella en
+          el frasco y se sincroniza en vivo.
         </p>
       </header>
 
       <div className="wishes-layout">
         {/* Left: Glowing Christmas Glass Jar */}
-        <section className="jar-stage-card" aria-label="Frasco navideño de deseos 2027">
+        <section
+          className="jar-stage-card"
+          aria-label="Frasco navideño de deseos 2027"
+        >
           <div className="jar-top-actions">
             <span className="jar-counter-pill">
               ⭐ {wishes.length} {wishes.length === 1 ? 'estrella' : 'estrellas'}
@@ -414,12 +412,7 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
           </div>
 
           <div className="jar-visual-wrap">
-            {/* Handcrafted SVG Christmas Glass Jar */}
-            <svg
-              className="jar-svg"
-              viewBox="0 0 320 390"
-              aria-hidden="true"
-            >
+            <svg className="jar-svg" viewBox="0 0 320 390" aria-hidden="true">
               <defs>
                 <radialGradient id="jarWarmGlow" cx="50%" cy="62%" r="48%">
                   <stop offset="0%" stopColor="#F8D882" stopOpacity="0.45" />
@@ -431,28 +424,50 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                   <stop offset="45%" stopColor="#F1CC7B" />
                   <stop offset="100%" stopColor="#B88836" />
                 </linearGradient>
-                <linearGradient id="glassTint" x1="0%" y1="0%" x2="100%" y2="100%">
+                <linearGradient
+                  id="glassTint"
+                  x1="0%"
+                  y1="0%"
+                  x2="100%"
+                  y2="100%"
+                >
                   <stop offset="0%" stopColor="#FDF7EC" stopOpacity="0.24" />
                   <stop offset="50%" stopColor="#DFB15B" stopOpacity="0.06" />
                   <stop offset="100%" stopColor="#FDF7EC" stopOpacity="0.16" />
                 </linearGradient>
               </defs>
 
-              {/* Soft golden halo behind jar */}
               <circle cx="160" cy="225" r="146" fill="url(#jarWarmGlow)" />
-
-              {/* Decorative fairy twinkle dots */}
               <circle cx="48" cy="110" r="3" fill="#F5D487" opacity="0.7" />
               <circle cx="274" cy="130" r="2.5" fill="#F5D487" opacity="0.65" />
               <circle cx="38" cy="272" r="2" fill="#FDF7EC" opacity="0.55" />
               <circle cx="284" cy="255" r="3" fill="#F5D487" opacity="0.6" />
 
-              {/* Jar Lid */}
-              <rect x="92" y="24" width="136" height="28" rx="10" fill="url(#lidGold)" />
-              <rect x="104" y="50" width="112" height="14" rx="4" fill="#9D7128" />
+              <rect
+                x="92"
+                y="24"
+                width="136"
+                height="28"
+                rx="10"
+                fill="url(#lidGold)"
+              />
+              <rect
+                x="104"
+                y="50"
+                width="112"
+                height="14"
+                rx="4"
+                fill="#9D7128"
+              />
 
-              {/* Spiced Cranberry Ribbon & Bow */}
-              <rect x="96" y="60" width="128" height="16" rx="6" fill="#A63434" />
+              <rect
+                x="96"
+                y="60"
+                width="128"
+                height="16"
+                rx="6"
+                fill="#A63434"
+              />
               <path
                 d="M160 68 C142 50, 120 58, 130 74 C136 82, 152 76, 160 68 Z"
                 fill="#C44242"
@@ -463,7 +478,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
               />
               <circle cx="160" cy="68" r="7" fill="#DFB15B" />
 
-              {/* Jar Glass Body */}
               <path
                 d="M96 76 C70 90, 52 114, 52 152 L52 316 C52 348, 76 368, 110 368 L210 368 C244 368, 268 348, 268 316 L268 152 C268 114, 250 90, 224 76 Z"
                 fill="url(#glassTint)"
@@ -471,7 +485,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                 strokeWidth="3"
               />
 
-              {/* Glass shine highlights */}
               <path
                 d="M74 146 L74 304 C74 320, 82 334, 96 340"
                 fill="none"
@@ -487,7 +500,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                 strokeLinecap="round"
               />
 
-              {/* Tiny hanging kraft label */}
               <g transform="translate(212, 82) rotate(12)">
                 <rect
                   x="0"
@@ -512,7 +524,6 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
               </g>
             </svg>
 
-            {/* Interactive Origami Stars positioned inside the jar */}
             <div className="jar-stars-layer">
               {wishes.map((star, idx) => {
                 const isSelected = selectedWish?.id === star.id;
@@ -536,14 +547,18 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                     aria-label={`Abrir deseo de ${star.author}: ${star.text}`}
                     title={`${star.author} · ${star.category}`}
                   >
-                    <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 48 48"
+                      width="44"
+                      height="44"
+                      aria-hidden="true"
+                    >
                       <polygon
                         points="24,3 30,17 45,18 33.5,28 37,43 24,35 11,43 14.5,28 3,18 18,17"
                         fill={isSelected ? '#FFE394' : '#DFB15B'}
                         stroke="#FFF7DE"
                         strokeWidth="2"
                       />
-                      {/* Origami fold facets */}
                       <path
                         d="M24 3 L24 35 M3 18 L33.5 28 M45 18 L14.5 28"
                         stroke="rgba(130, 82, 18, 0.35)"
@@ -577,7 +592,7 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                   “{selectedWish.text}”
                 </blockquote>
                 <div className="wish-reveal-footer">
-                  <span className="wish-date">Guardado en nuestra cápsula 2027</span>
+                  <span className="wish-date">Cápsula 2027</span>
                   <button
                     type="button"
                     className="btn-icon-soft btn-danger-soft"
@@ -591,117 +606,144 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
               </>
             ) : (
               <p className="wish-empty-reveal">
-                Sin estrellas aún. Agrega el primer deseo al lado.
+                Sin estrellas aún. Empieza a escribir un deseo al lado.
               </p>
             )}
           </div>
         </section>
 
-        {/* Right: Composer + All Stars Directory */}
+        {/* Right: Live Auto-Save Wishes List + Stable-Key New Star Slot */}
         <div className="wishes-side-col">
           <section className="notebook-card">
-            <h3>✨ Nueva estrella</h3>
-            <p className="card-subtitle">
-              Agrega un deseo o intención para el 2027.
-            </p>
-
-            <form className="wish-form" onSubmit={handleAddWish}>
-              <label className="field-block">
-                <span>Deseo 2027</span>
-                <textarea
-                  rows={3}
-                  className="textarea-paper"
-                  placeholder="Ej: Concretar ese viaje pendiente o tener más domingos tranquilos..."
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  required
-                />
-              </label>
-
-              <div className="wish-form-row">
-                <label className="field-block field-grow">
-                  <span>¿De quién es?</span>
-                  <div className="segmented-inline">
-                    {PEOPLE.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        className={`seg-btn ${author === p ? 'is-active' : ''}`}
-                        onClick={() => setAuthor(p)}
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </div>
-                </label>
-              </div>
-
-              <div className="field-block">
-                <span>Categoría</span>
-                <div className="wish-cat-grid">
-                  {WISH_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={`filter-pill-sm ${
-                        category === cat ? 'is-active' : ''
-                      }`}
-                      onClick={() => setCategory(cat)}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button type="submit" className="btn-gold btn-full">
-                ⭐ Guardar estrella
-              </button>
-            </form>
-          </section>
-
-          <section className="notebook-card">
             <div className="card-header-row">
-              <h3>📜 Estrellas guardadas ({wishes.length})</h3>
+              <div>
+                <h3>✨ Nuestras estrellas ({wishes.length})</h3>
+                <p className="card-subtitle">
+                  Edita cualquier deseo o escribe uno nuevo abajo — se guarda al
+                  escribir.
+                </p>
+              </div>
             </div>
-            {wishes.length === 0 ? (
-              <div className="empty-notebook">Sin deseos guardados aún.</div>
-            ) : (
-              <ul className="wish-list-compact">
-                {wishes.map((w) => (
+
+            <ul className="wish-live-list">
+              {[
+                ...wishes.map((w) => ({
+                  isNew: false as const,
+                  id: w.id,
+                  wish: w,
+                })),
+                {
+                  isNew: true as const,
+                  id: newSlot.id,
+                  slot: newSlot,
+                },
+              ].map((row) => {
+                const isNew = row.isNew;
+                const wish = isNew ? null : row.wish;
+                const authorVal = isNew ? row.slot.author : row.wish.author;
+                const catVal = isNew ? row.slot.category : row.wish.category;
+                const isSelected = !isNew && selectedWish?.id === row.id;
+
+                return (
                   <li
-                    key={w.id}
-                    className={`wish-list-item ${
-                      selectedWish?.id === w.id ? 'is-selected' : ''
-                    }`}
+                    key={row.id}
+                    className={`wish-live-card ${
+                      isNew ? 'wish-live-new' : ''
+                    } ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      if (!isNew) setSelectedId(row.id);
+                    }}
                   >
-                    <button
-                      type="button"
-                      className="wish-list-select"
-                      onClick={() => setSelectedId(w.id)}
-                    >
-                      <span className="wish-list-star" aria-hidden="true">
-                        ⭐
-                      </span>
-                      <div className="wish-list-copy">
-                        <span className="wish-list-text">{w.text}</span>
-                        <span className="wish-list-meta">
-                          {w.author} · {w.category}
-                        </span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-icon-soft btn-danger-soft"
-                      onClick={() => deleteWish(w.id)}
-                      aria-label={`Eliminar deseo: ${w.text}`}
-                    >
-                      🗑️
-                    </button>
+                    <textarea
+                      rows={2}
+                      className="textarea-paper textarea-compact"
+                      aria-label={
+                        isNew ? 'Nuevo deseo 2027' : `Deseo de ${authorVal}`
+                      }
+                      placeholder={
+                        isNew
+                          ? '⭐ Escribe un deseo para el 2027... (se guarda y cae al frasco al escribir)'
+                          : 'Deseo 2027...'
+                      }
+                      value={wish ? wish.text : ''}
+                      onChange={(e) => {
+                        if (isNew) {
+                          if (e.target.value) {
+                            promoteSlot(e.target.value);
+                          }
+                        } else if (wish) {
+                          updateWish(wish.id, { text: e.target.value });
+                        }
+                      }}
+                    />
+
+                    <div className="wish-live-controls">
+                      <select
+                        className={`select-pill-sm person-${authorVal
+                          .toLowerCase()
+                          .replace(' ', '-')}`}
+                        aria-label={isNew ? 'Autor del nuevo deseo' : 'Autor del deseo'}
+                        value={authorVal}
+                        onChange={(e) => {
+                          const nextAuthor = e.target.value as Person;
+                          if (isNew) {
+                            setNewSlot((prev) => ({
+                              ...prev,
+                              author: nextAuthor,
+                            }));
+                          } else if (wish) {
+                            updateWish(wish.id, { author: nextAuthor });
+                          }
+                        }}
+                      >
+                        {PEOPLE.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        className="select-pill-sm quarter-pill"
+                        aria-label={isNew ? 'Categoría del nuevo deseo' : 'Categoría del deseo'}
+                        value={catVal}
+                        onChange={(e) => {
+                          const nextCat = e.target.value as WishCategory;
+                          if (isNew) {
+                            setNewSlot((prev) => ({
+                              ...prev,
+                              category: nextCat,
+                            }));
+                          } else if (wish) {
+                            updateWish(wish.id, { category: nextCat });
+                          }
+                        }}
+                      >
+                        {WISH_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+
+                      {!isNew && wish && (
+                        <button
+                          type="button"
+                          className="btn-icon-soft btn-danger-soft"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteWish(wish.id);
+                          }}
+                          aria-label={`Eliminar deseo: ${wish.text}`}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
                   </li>
-                ))}
-              </ul>
-            )}
+                );
+              })}
+            </ul>
           </section>
         </div>
       </div>

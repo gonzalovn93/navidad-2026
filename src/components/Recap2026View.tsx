@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { useState } from 'react';
 import {
   ALL_MONTHS,
   AWARD_META,
@@ -20,19 +20,24 @@ interface Recap2026ViewProps {
   onChange: (next: Recap2026State) => void;
 }
 
+interface MomentSlot {
+  id: string;
+  month: MonthIndex;
+  suggestedBy: Person;
+}
+
 export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
-  const [month, setMonth] = useState<MonthIndex>(11);
-  const [title, setTitle] = useState('');
-  const [note, setNote] = useState('');
-  const [suggestedBy, setSuggestedBy] = useState<Person>('Los dos');
+  const [newSlot, setNewSlot] = useState<MomentSlot>(() => ({
+    id: generateId('mom'),
+    month: 11,
+    suggestedBy: 'Los dos',
+  }));
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editMonth, setEditMonth] = useState<MonthIndex>(0);
-  const [editTitle, setEditTitle] = useState('');
-  const [editNote, setEditNote] = useState('');
-  const [editBy, setEditBy] = useState<Person>('Los dos');
-
-  const updateAward = (key: AwardKey, field: 'title' | 'detail', value: string) => {
+  const updateAward = (
+    key: AwardKey,
+    field: 'title' | 'detail',
+    value: string
+  ) => {
     onChange({
       ...recap,
       awards: {
@@ -46,53 +51,32 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
     });
   };
 
-  const handleAddMoment = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed) return;
+  const updateMoment = (id: string, patch: Partial<RecapMoment>) => {
+    onChange({
+      ...recap,
+      moments: recap.moments.map((m) =>
+        m.id === id ? { ...m, ...patch, isSample: false } : m
+      ),
+    });
+  };
+
+  const promoteSlot = (initial: { title?: string; note?: string }) => {
     const newMoment: RecapMoment = {
-      id: generateId('mom'),
-      month,
-      title: trimmed,
-      note: note.trim(),
-      suggestedBy,
+      id: newSlot.id,
+      month: newSlot.month,
+      title: initial.title ?? '',
+      note: initial.note ?? '',
+      suggestedBy: newSlot.suggestedBy,
       isSample: false,
     };
     onChange({
       ...recap,
       moments: [...recap.moments, newMoment],
     });
-    setTitle('');
-    setNote('');
-  };
-
-  const startEdit = (m: RecapMoment) => {
-    setEditingId(m.id);
-    setEditMonth(m.month);
-    setEditTitle(m.title);
-    setEditNote(m.note);
-    setEditBy(m.suggestedBy);
-  };
-
-  const saveEdit = (id: string) => {
-    const trimmed = editTitle.trim();
-    if (!trimmed) return;
-    onChange({
-      ...recap,
-      moments: recap.moments.map((m) =>
-        m.id === id
-          ? {
-              ...m,
-              month: editMonth,
-              title: trimmed,
-              note: editNote.trim(),
-              suggestedBy: editBy,
-              isSample: false,
-            }
-          : m
-      ),
-    });
-    setEditingId(null);
+    setNewSlot((prev) => ({
+      ...prev,
+      id: generateId('mom'),
+    }));
   };
 
   const deleteMoment = (id: string) => {
@@ -124,7 +108,7 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
         <span className="section-pill">Etapa 1 · Memoria 2026</span>
         <h2>Recap 2026</h2>
         <p>
-          Repaso del año: hitos, recuerdos por mes y cierre antes de planificar el 2027.
+          Repaso del año: todo se guarda y sincroniza en vivo mientras escribes.
         </p>
       </header>
 
@@ -172,185 +156,151 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
         </div>
       </section>
 
-      {/* Línea de tiempo */}
+      {/* Línea de tiempo 2026 — 100% live auto-save */}
       <section className="notebook-card" aria-labelledby="timeline-heading">
         <div className="card-header-row">
           <div>
             <h3 id="timeline-heading">🗓️ Línea de tiempo 2026</h3>
             <p className="card-subtitle">
-              Momentos e hitos del año ordenados por mes.
+              Edita o agrega momentos directo — se guardan al escribir.
             </p>
           </div>
           <span className="counter-chip">{recap.moments.length} recuerdos</span>
         </div>
 
-        <form className="inline-add-box" onSubmit={handleAddMoment}>
-          <div className="form-grid-recap">
-            <label className="field-block">
-              <span>Mes</span>
-              <select
-                className="select-paper"
-                value={month}
-                onChange={(e) => setMonth(Number(e.target.value) as MonthIndex)}
+        <ol className="timeline-list">
+          {[
+            ...sortedMoments.map((m) => ({
+              isNew: false as const,
+              id: m.id,
+              moment: m,
+            })),
+            {
+              isNew: true as const,
+              id: newSlot.id,
+              slot: newSlot,
+            },
+          ].map((row) => {
+            const isNew = row.isNew;
+            const moment = isNew ? null : row.moment;
+            const monthVal = isNew ? row.slot.month : row.moment.month;
+            const byVal = isNew ? row.slot.suggestedBy : row.moment.suggestedBy;
+
+            return (
+              <li
+                key={row.id}
+                className={`timeline-item timeline-item-live ${
+                  isNew ? 'timeline-item-new' : ''
+                }`}
               >
-                {ALL_MONTHS.map((m) => (
-                  <option key={m} value={m}>
-                    {MONTHS_FULL[m]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <div className="timeline-month-col">
+                  <select
+                    className="timeline-month-select"
+                    aria-label={isNew ? 'Mes del nuevo momento' : `Mes de ${moment?.title || 'momento'}`}
+                    value={monthVal}
+                    onChange={(e) => {
+                      const nextMonth = Number(e.target.value) as MonthIndex;
+                      if (isNew) {
+                        setNewSlot((prev) => ({ ...prev, month: nextMonth }));
+                      } else if (moment) {
+                        updateMoment(moment.id, { month: nextMonth });
+                      }
+                    }}
+                  >
+                    {ALL_MONTHS.map((mi) => (
+                      <option key={mi} value={mi}>
+                        {MONTHS_SHORT[mi]} · {MONTHS_FULL[mi]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            <label className="field-block field-grow">
-              <span>Título</span>
-              <input
-                type="text"
-                className="input-paper"
-                placeholder="Ej: Escapada a Paracas"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-              />
-            </label>
+                <div className="timeline-body">
+                  <div className="timeline-live-row">
+                    <input
+                      type="text"
+                      className="input-paper input-goal-title field-grow"
+                      aria-label={
+                        isNew
+                          ? 'Nuevo momento del 2026'
+                          : `Título del momento ${moment?.title || ''}`
+                      }
+                      placeholder={
+                        isNew
+                          ? 'Escribe un momento del 2026... (se guarda al escribir)'
+                          : 'Título del momento...'
+                      }
+                      value={moment ? moment.title : ''}
+                      onChange={(e) => {
+                        if (isNew) {
+                          if (e.target.value) {
+                            promoteSlot({ title: e.target.value });
+                          }
+                        } else if (moment) {
+                          updateMoment(moment.id, { title: e.target.value });
+                        }
+                      }}
+                    />
 
-            <label className="field-block">
-              <span>Propuesto por</span>
-              <select
-                className="select-paper"
-                value={suggestedBy}
-                onChange={(e) => setSuggestedBy(e.target.value as Person)}
-              >
-                {PEOPLE.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+                    <select
+                      className={`select-pill-sm person-${byVal
+                        .toLowerCase()
+                        .replace(' ', '-')}`}
+                      aria-label={isNew ? 'Quién propone el nuevo momento' : 'Propuesto por'}
+                      value={byVal}
+                      onChange={(e) => {
+                        const nextBy = e.target.value as Person;
+                        if (isNew) {
+                          setNewSlot((prev) => ({
+                            ...prev,
+                            suggestedBy: nextBy,
+                          }));
+                        } else if (moment) {
+                          updateMoment(moment.id, { suggestedBy: nextBy });
+                        }
+                      }}
+                    >
+                      {PEOPLE.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
 
-          <div className="form-row-split">
-            <input
-              type="text"
-              className="input-paper field-grow"
-              placeholder="Nota breve (opcional)"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-            <button type="submit" className="btn-pine">
-              + Agregar momento
-            </button>
-          </div>
-        </form>
-
-        {sortedMoments.length === 0 ? (
-          <div className="empty-notebook">Sin momentos registrados aún.</div>
-        ) : (
-          <ol className="timeline-list">
-            {sortedMoments.map((m) => {
-              const isEditing = editingId === m.id;
-              return (
-                <li key={m.id} className="timeline-item">
-                  <div className="timeline-month-badge">{MONTHS_SHORT[m.month]}</div>
-                  <div className="timeline-body">
-                    {isEditing ? (
-                      <div className="edit-inline-panel">
-                        <div className="form-grid-recap">
-                          <select
-                            className="select-paper"
-                            value={editMonth}
-                            onChange={(e) =>
-                              setEditMonth(Number(e.target.value) as MonthIndex)
-                            }
-                          >
-                            {ALL_MONTHS.map((mi) => (
-                              <option key={mi} value={mi}>
-                                {MONTHS_FULL[mi]}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            className="input-paper field-grow"
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                          />
-                          <select
-                            className="select-paper"
-                            value={editBy}
-                            onChange={(e) => setEditBy(e.target.value as Person)}
-                          >
-                            {PEOPLE.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <input
-                          type="text"
-                          className="input-paper"
-                          value={editNote}
-                          placeholder="Nota del recuerdo"
-                          onChange={(e) => setEditNote(e.target.value)}
-                        />
-                        <div className="inline-btn-group">
-                          <button
-                            type="button"
-                            className="btn-pine btn-sm"
-                            onClick={() => saveEdit(m.id)}
-                          >
-                            Guardar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-ghost-dark btn-sm"
-                            onClick={() => setEditingId(null)}
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="timeline-top-row">
-                          <div className="timeline-title-wrap">
-                            <h4>{m.title}</h4>
-                            <span className={`person-pill person-${m.suggestedBy.toLowerCase().replace(' ', '-')}`}>
-                              {m.suggestedBy}
-                            </span>
-                            {m.isSample && <span className="sample-tag">Ejemplo</span>}
-                          </div>
-                          <div className="icon-action-group">
-                            <button
-                              type="button"
-                              className="btn-icon-soft"
-                              onClick={() => startEdit(m)}
-                              title="Editar momento"
-                              aria-label={`Editar ${m.title}`}
-                            >
-                              ✏️
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-icon-soft btn-danger-soft"
-                              onClick={() => deleteMoment(m.id)}
-                              title="Eliminar momento"
-                              aria-label={`Eliminar ${m.title}`}
-                            >
-                              🗑️
-                            </button>
-                          </div>
-                        </div>
-                        {m.note && <p className="timeline-note">{m.note}</p>}
-                      </>
+                    {!isNew && moment && (
+                      <button
+                        type="button"
+                        className="btn-icon-soft btn-danger-soft"
+                        onClick={() => deleteMoment(moment.id)}
+                        title="Eliminar momento"
+                        aria-label={`Eliminar ${moment.title || 'momento'}`}
+                      >
+                        🗑️
+                      </button>
                     )}
                   </div>
-                </li>
-              );
-            })}
-          </ol>
-        )}
+
+                  <input
+                    type="text"
+                    className="input-paper input-goal-step"
+                    aria-label={isNew ? 'Nota del nuevo momento' : 'Nota del momento'}
+                    placeholder="Nota breve (opcional)"
+                    value={moment ? moment.note : ''}
+                    onChange={(e) => {
+                      if (isNew) {
+                        if (e.target.value) {
+                          promoteSlot({ note: e.target.value });
+                        }
+                      } else if (moment) {
+                        updateMoment(moment.id, { note: e.target.value });
+                      }
+                    }}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ol>
       </section>
 
       {/* Reflexión de Navidad */}
@@ -360,12 +310,16 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
             <h3 id="reflection-heading">🕯️ Reflexión de Navidad</h3>
             <p className="card-subtitle">Tres preguntas para cerrar el 2026.</p>
           </div>
-          {recap.reflections.isSample && <span className="sample-tag">Ejemplo</span>}
+          {recap.reflections.isSample && (
+            <span className="sample-tag">Ejemplo</span>
+          )}
         </div>
 
         <div className="reflections-grid">
           <label className="reflection-card">
-            <span className="reflection-title">Lo que más agradecemos del 2026</span>
+            <span className="reflection-title">
+              Lo que más agradecemos del 2026
+            </span>
             <textarea
               rows={4}
               className="textarea-paper textarea-lined"
@@ -387,7 +341,9 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
           </label>
 
           <label className="reflection-card">
-            <span className="reflection-title">Lo que dejamos atrás en el 2026</span>
+            <span className="reflection-title">
+              Lo que dejamos atrás en el 2026
+            </span>
             <textarea
               rows={4}
               className="textarea-paper textarea-lined"

@@ -95,18 +95,20 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
-function mergeById(serverArr, incomingArr, deletedSet) {
+function mergeListByDiff(serverArr, incomingArr, modifiedSet, deletedSet) {
   const safeServer = Array.isArray(serverArr) ? serverArr : [];
   const safeIncoming = Array.isArray(incomingArr) ? incomingArr : [];
-  const map = new Map();
+  const hasDiffInfo = modifiedSet !== null;
 
+  const map = new Map();
   for (const item of safeServer) {
     if (item && item.id && !deletedSet.has(item.id)) {
       map.set(item.id, item);
     }
   }
   for (const item of safeIncoming) {
-    if (item && item.id) {
+    if (!item || !item.id) continue;
+    if (!map.has(item.id) || !hasDiffInfo || modifiedSet.has(item.id)) {
       map.set(item.id, item);
     }
   }
@@ -114,15 +116,66 @@ function mergeById(serverArr, incomingArr, deletedSet) {
 }
 
 /**
- * Conflict-safe merge used whenever a client sends a PUT based on an older
- * revision (e.g. Gonza and Anita editing simultaneously on two devices or a
- * mobile tab waking up from sleep). Preserves items added by both devices.
+ * 3-way field-level concurrent merge when two devices edit simultaneously.
+ * Only fields/items actually modified by the incoming client overwrite server
+ * values, preserving concurrent edits made by the other partner on any page.
  */
-function mergeConcurrentStates(serverState, incomingState, deletedIds) {
+function mergeConcurrentStates(serverState, incomingState, diff) {
   if (!serverState) return incomingState;
-  const deletedSet = new Set(Array.isArray(deletedIds) ? deletedIds : []);
 
-  // Merge trivia records per question without dropping either partner's lock
+  const deletedSet = new Set(Array.isArray(diff?.deletedIds) ? diff.deletedIds : []);
+  const modifiedItemSet = Array.isArray(diff?.modifiedItemIds)
+    ? new Set(diff.modifiedItemIds)
+    : null;
+  const modifiedAwards = Array.isArray(diff?.modifiedAwards)
+    ? new Set(diff.modifiedAwards)
+    : null;
+  const modifiedReflections = Array.isArray(diff?.modifiedReflections)
+    ? new Set(diff.modifiedReflections)
+    : null;
+  const modifiedAnchorMonths = Array.isArray(diff?.modifiedAnchorMonths)
+    ? new Set(diff.modifiedAnchorMonths)
+    : null;
+  const modifiedDecks = Array.isArray(diff?.modifiedDecks)
+    ? new Set(diff.modifiedDecks)
+    : null;
+
+  // 1. Awards (per award slot)
+  const mergedAwards = { ...(serverState.recap?.awards || {}) };
+  for (const [k, v] of Object.entries(incomingState.recap?.awards || {})) {
+    if (!modifiedAwards || modifiedAwards.has(k)) {
+      mergedAwards[k] = v;
+    }
+  }
+
+  // 2. Reflections (per prompt field)
+  const mergedReflections = { ...(serverState.recap?.reflections || {}) };
+  for (const field of ['grateful', 'learned', 'leaveBehind', 'isSample']) {
+    if (
+      incomingState.recap?.reflections &&
+      (!modifiedReflections || modifiedReflections.has(field))
+    ) {
+      mergedReflections[field] = incomingState.recap.reflections[field];
+    }
+  }
+
+  // 3. Month anchors (per month 0..11)
+  const mergedAnchors = { ...(serverState.monthAnchors || {}) };
+  for (const [m, v] of Object.entries(incomingState.monthAnchors || {})) {
+    if (!modifiedAnchorMonths || modifiedAnchorMonths.has(String(m))) {
+      mergedAnchors[m] = v;
+    }
+  }
+
+  // 4. Ruleta decks (per deck key)
+  const mergedDecks = { ...(serverState.ruletaDecks || {}) };
+  for (const [k, v] of Object.entries(incomingState.ruletaDecks || {})) {
+    if (!modifiedDecks || modifiedDecks.has(k)) {
+      mergedDecks[k] = v;
+    }
+  }
+
+  // 5. Trivia records (per question, preserving both partners' locks)
   const mergedRecords = {
     ...(serverState.triviaSession?.records || {}),
   };
@@ -149,26 +202,39 @@ function mergeConcurrentStates(serverState, incomingState, deletedIds) {
     ...serverState,
     ...incomingState,
     recap: {
-      awards: {
-        ...(serverState.recap?.awards || {}),
-        ...(incomingState.recap?.awards || {}),
-      },
-      moments: mergeById(
+      awards: mergedAwards,
+      moments: mergeListByDiff(
         serverState.recap?.moments,
         incomingState.recap?.moments,
+        modifiedItemSet,
         deletedSet
       ),
-      reflections: {
-        ...(serverState.recap?.reflections || {}),
-        ...(incomingState.recap?.reflections || {}),
-      },
+      reflections: mergedReflections,
     },
-    goals: mergeById(serverState.goals, incomingState.goals, deletedSet),
-    trips: mergeById(serverState.trips, incomingState.trips, deletedSet),
-    wishes: mergeById(serverState.wishes, incomingState.wishes, deletedSet),
-    triviaQuestions: mergeById(
+    goals: mergeListByDiff(
+      serverState.goals,
+      incomingState.goals,
+      modifiedItemSet,
+      deletedSet
+    ),
+    trips: mergeListByDiff(
+      serverState.trips,
+      incomingState.trips,
+      modifiedItemSet,
+      deletedSet
+    ),
+    monthAnchors: mergedAnchors,
+    wishes: mergeListByDiff(
+      serverState.wishes,
+      incomingState.wishes,
+      modifiedItemSet,
+      deletedSet
+    ),
+    ruletaDecks: mergedDecks,
+    triviaQuestions: mergeListByDiff(
       serverState.triviaQuestions,
       incomingState.triviaQuestions,
+      modifiedItemSet,
       deletedSet
     ),
     triviaSession: {
@@ -279,7 +345,7 @@ export function lanSyncPlugin() {
             const isConcurrent = sharedState !== null && baseRevision < revision;
 
             const nextState = isConcurrent
-              ? mergeConcurrentStates(sharedState, body.state, body.deletedIds)
+              ? mergeConcurrentStates(sharedState, body.state, body.diff || { deletedIds: body.deletedIds })
               : body.state;
 
             revision += 1;
@@ -290,7 +356,6 @@ export function lanSyncPlugin() {
               state: sharedState,
             });
 
-            // Broadcast to other clients (and return merged state to sender if concurrent)
             broadcast(
               'state',
               { revision, senderId, state: sharedState },

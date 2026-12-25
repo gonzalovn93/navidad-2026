@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_RULETA_DECKS, generateId } from '../data/defaultData';
 import { holidayAudio } from '../engine/holidayAudio';
 import {
@@ -58,7 +58,6 @@ export function GamesView({
   const [activeDeckKey, setActiveDeckKey] = useState<RuletaDeckKey>('pelicula');
   const [isSpinning, setIsSpinning] = useState(false);
   const [winner, setWinner] = useState<string | null>(null);
-  const [newSliceText, setNewSliceText] = useState('');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const angleRef = useRef<number>(0);
@@ -244,18 +243,26 @@ export function GamesView({
     rafRef.current = requestAnimationFrame(step);
   };
 
-  const handleAddSlice = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = newSliceText.trim();
-    if (!trimmed) return;
+  const handleEditSlice = (idx: number, value: string) => {
+    const nextItems = [...activeDeck.items];
+    nextItems[idx] = value;
     onDecksChange({
       ...ruletaDecks,
       [activeDeckKey]: {
         ...activeDeck,
-        items: [...activeDeck.items, trimmed],
+        items: nextItems,
       },
     });
-    setNewSliceText('');
+  };
+
+  const handlePromoteNewSlice = (initialValue: string) => {
+    onDecksChange({
+      ...ruletaDecks,
+      [activeDeckKey]: {
+        ...activeDeck,
+        items: [...activeDeck.items, initialValue],
+      },
+    });
   };
 
   const handleRemoveSlice = (idx: number) => {
@@ -282,7 +289,9 @@ export function GamesView({
 
   // --- Trivia State & Helpers ---
   const [showEditor, setShowEditor] = useState(false);
-  const [newQuestionText, setNewQuestionText] = useState('');
+  const [newQuestionSlotId, setNewQuestionSlotId] = useState(() =>
+    generateId('triv')
+  );
   const [draftGonza, setDraftGonza] = useState('');
   const [draftAnita, setDraftAnita] = useState('');
 
@@ -304,10 +313,43 @@ export function GamesView({
 
   const currentRecord = currentQuestion ? getRecord(currentQuestion.id) : null;
 
+  // Persist private local drafts in sessionStorage so switching tabs never loses them
   useEffect(() => {
-    setDraftGonza('');
-    setDraftAnita('');
+    if (!currentQuestion) return;
+    try {
+      setDraftGonza(
+        window.sessionStorage.getItem(`triv-g-${currentQuestion.id}`) ?? ''
+      );
+      setDraftAnita(
+        window.sessionStorage.getItem(`triv-a-${currentQuestion.id}`) ?? ''
+      );
+    } catch {
+      setDraftGonza('');
+      setDraftAnita('');
+    }
   }, [currentQuestion?.id, triviaSession.finished]);
+
+  const setDraftGonzaSafe = (val: string) => {
+    setDraftGonza(val);
+    if (currentQuestion) {
+      try {
+        window.sessionStorage.setItem(`triv-g-${currentQuestion.id}`, val);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const setDraftAnitaSafe = (val: string) => {
+    setDraftAnita(val);
+    if (currentQuestion) {
+      try {
+        window.sessionStorage.setItem(`triv-a-${currentQuestion.id}`, val);
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const updateCurrentRecord = (patch: Partial<TriviaAnswerRecord>) => {
     if (!currentQuestion) return;
@@ -359,8 +401,16 @@ export function GamesView({
   };
 
   const resetTriviaSession = () => {
-    setDraftGonza('');
-    setDraftAnita('');
+    setDraftGonzaSafe('');
+    setDraftAnitaSafe('');
+    try {
+      triviaQuestions.forEach((q) => {
+        window.sessionStorage.removeItem(`triv-g-${q.id}`);
+        window.sessionStorage.removeItem(`triv-a-${q.id}`);
+      });
+    } catch {
+      // ignore
+    }
     onTriviaSessionChange({
       currentIndex: 0,
       records: {},
@@ -368,15 +418,12 @@ export function GamesView({
     });
   };
 
-  const handleAddQuestion = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = newQuestionText.trim();
-    if (!trimmed) return;
+  const handlePromoteQuestion = (initialPrompt: string) => {
     onQuestionsChange([
       ...triviaQuestions,
-      { id: generateId('triv'), prompt: trimmed, isSample: false },
+      { id: newQuestionSlotId, prompt: initialPrompt, isSample: false },
     ]);
-    setNewQuestionText('');
+    setNewQuestionSlotId(generateId('triv'));
   };
 
   const handleEditQuestion = (id: string, prompt: string) => {
@@ -528,46 +575,64 @@ export function GamesView({
               </button>
             </div>
 
-            <form className="form-row-split" onSubmit={handleAddSlice}>
-              <input
-                type="text"
-                className="input-paper field-grow"
-                placeholder="Agregar nueva opción a esta ruleta..."
-                value={newSliceText}
-                onChange={(e) => setNewSliceText(e.target.value)}
-              />
-              <button type="submit" className="btn-pine">
-                + Agregar
-              </button>
-            </form>
-
             <ul className="slice-list">
-              {activeDeck.items.map((item, idx) => (
-                <li key={`${activeDeckKey}-${idx}`} className="slice-item">
-                  <span
-                    className="slice-dot"
-                    style={{
-                      backgroundColor:
-                        SLICE_PALETTE[idx % SLICE_PALETTE.length].bg,
-                    }}
-                  />
-                  <span className="slice-label">{item}</span>
-                  <button
-                    type="button"
-                    className="btn-icon-soft btn-danger-soft"
-                    disabled={activeDeck.items.length <= 2}
-                    onClick={() => handleRemoveSlice(idx)}
-                    aria-label={`Quitar opción ${item}`}
-                    title={
-                      activeDeck.items.length <= 2
-                        ? 'Deja al menos 2 opciones en la ruleta'
-                        : 'Quitar opción'
-                    }
+              {[...activeDeck.items, null].map((item, idx) => {
+                const isNew = item === null;
+                return (
+                  <li
+                    key={`${activeDeckKey}-${idx}`}
+                    className={`slice-item ${isNew ? 'slice-item-new' : ''}`}
                   >
-                    ✕
-                  </button>
-                </li>
-              ))}
+                    <span
+                      className="slice-dot"
+                      style={{
+                        backgroundColor:
+                          SLICE_PALETTE[idx % SLICE_PALETTE.length].bg,
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input-paper input-compact field-grow"
+                      aria-label={
+                        isNew
+                          ? 'Agregar nueva opción a la ruleta'
+                          : `Opción ${idx + 1}`
+                      }
+                      placeholder={
+                        isNew
+                          ? '+ Agregar nueva opción... (se guarda al escribir)'
+                          : 'Opción...'
+                      }
+                      value={isNew ? '' : item}
+                      onChange={(e) => {
+                        if (isNew) {
+                          if (e.target.value) {
+                            handlePromoteNewSlice(e.target.value);
+                          }
+                        } else {
+                          handleEditSlice(idx, e.target.value);
+                        }
+                      }}
+                    />
+                    {!isNew && (
+                      <button
+                        type="button"
+                        className="btn-icon-soft btn-danger-soft"
+                        disabled={activeDeck.items.length <= 2}
+                        onClick={() => handleRemoveSlice(idx)}
+                        aria-label={`Quitar opción ${item}`}
+                        title={
+                          activeDeck.items.length <= 2
+                            ? 'Deja al menos 2 opciones en la ruleta'
+                            : 'Quitar opción'
+                        }
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         </div>
@@ -613,40 +678,57 @@ export function GamesView({
             <section className="notebook-card">
               <h3>📝 Banco de preguntas ({triviaQuestions.length})</h3>
               <p className="card-subtitle">
-                Edita o agrega preguntas personalizadas.
+                Edita o agrega preguntas directo — se guardan al escribir.
               </p>
-              <form className="form-row-split" onSubmit={handleAddQuestion}>
-                <input
-                  type="text"
-                  className="input-paper field-grow"
-                  placeholder="Ej: ¿Qué canción ponemos siempre cuando cocinamos juntos?"
-                  value={newQuestionText}
-                  onChange={(e) => setNewQuestionText(e.target.value)}
-                />
-                <button type="submit" className="btn-pine">
-                  + Agregar pregunta
-                </button>
-              </form>
               <ul className="trivia-bank-list">
-                {triviaQuestions.map((q, i) => (
-                  <li key={q.id} className="trivia-bank-row">
-                    <span className="trivia-bank-num">{i + 1}.</span>
+                {[
+                  ...triviaQuestions.map((q, i) => ({
+                    isNew: false as const,
+                    id: q.id,
+                    q,
+                    num: i + 1,
+                  })),
+                  {
+                    isNew: true as const,
+                    id: newQuestionSlotId,
+                    num: triviaQuestions.length + 1,
+                  },
+                ].map((row) => (
+                  <li key={row.id} className="trivia-bank-row">
+                    <span className="trivia-bank-num">{row.num}.</span>
                     <input
                       type="text"
                       className="input-paper field-grow"
-                      value={q.prompt}
-                      aria-label={`Pregunta ${i + 1}`}
-                      onChange={(e) => handleEditQuestion(q.id, e.target.value)}
+                      value={row.isNew ? '' : row.q.prompt}
+                      placeholder={
+                        row.isNew
+                          ? '+ Escribe una pregunta nueva... (se guarda al escribir)'
+                          : 'Pregunta...'
+                      }
+                      aria-label={
+                        row.isNew ? 'Nueva pregunta' : `Pregunta ${row.num}`
+                      }
+                      onChange={(e) => {
+                        if (row.isNew) {
+                          if (e.target.value) {
+                            handlePromoteQuestion(e.target.value);
+                          }
+                        } else {
+                          handleEditQuestion(row.q.id, e.target.value);
+                        }
+                      }}
                     />
-                    <button
-                      type="button"
-                      className="btn-icon-soft btn-danger-soft"
-                      disabled={triviaQuestions.length <= 1}
-                      onClick={() => handleDeleteQuestion(q.id)}
-                      aria-label={`Eliminar pregunta ${i + 1}`}
-                    >
-                      🗑️
-                    </button>
+                    {!row.isNew && (
+                      <button
+                        type="button"
+                        className="btn-icon-soft btn-danger-soft"
+                        disabled={triviaQuestions.length <= 1}
+                        onClick={() => handleDeleteQuestion(row.q.id)}
+                        aria-label={`Eliminar pregunta ${row.num}`}
+                      >
+                        🗑️
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -781,7 +863,7 @@ export function GamesView({
                         type="button"
                         className="btn-ghost-dark btn-sm"
                         onClick={() => {
-                          setDraftGonza(currentRecord.gonzaAnswer);
+                          setDraftGonzaSafe(currentRecord.gonzaAnswer);
                           updateCurrentRecord({
                             gonzaLocked: false,
                             gonzaAnswer: '',
@@ -799,7 +881,7 @@ export function GamesView({
                         aria-label="Respuesta de Gonza"
                         placeholder="Escribe tu respuesta aquí..."
                         value={draftGonza}
-                        onChange={(e) => setDraftGonza(e.target.value)}
+                        onChange={(e) => setDraftGonzaSafe(e.target.value)}
                       />
                       <button
                         type="button"
@@ -840,7 +922,7 @@ export function GamesView({
                         type="button"
                         className="btn-ghost-dark btn-sm"
                         onClick={() => {
-                          setDraftAnita(currentRecord.anitaAnswer);
+                          setDraftAnitaSafe(currentRecord.anitaAnswer);
                           updateCurrentRecord({
                             anitaLocked: false,
                             anitaAnswer: '',
@@ -858,7 +940,7 @@ export function GamesView({
                         aria-label="Respuesta de Anita"
                         placeholder="Escribe tu respuesta aquí..."
                         value={draftAnita}
-                        onChange={(e) => setDraftAnita(e.target.value)}
+                        onChange={(e) => setDraftAnitaSafe(e.target.value)}
                       />
                       <button
                         type="button"
