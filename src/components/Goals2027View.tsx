@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { useState } from 'react';
 import {
   generateId,
   GOAL_CATEGORIES,
@@ -19,94 +19,68 @@ interface Goals2027ViewProps {
   onChange: (next: GoalItem[]) => void;
 }
 
-interface QuickDraft {
-  title: string;
-  firstStep: string;
+interface SlotDefaults {
+  id: string;
   owner: Person;
   priority: GoalPriority;
   quarter: GoalQuarter;
 }
 
-const DEFAULT_DRAFT: QuickDraft = {
-  title: '',
-  firstStep: '',
-  owner: 'Los dos',
-  priority: 'clave',
-  quarter: 'Q1',
-};
+function makeInitialSlots(): Record<GoalCategory, SlotDefaults> {
+  return {
+    personal_chamba: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'clave',
+      quarter: 'Q1',
+    },
+    salud: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'clave',
+      quarter: 'Q1',
+    },
+    relacion: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'clave',
+      quarter: 'Q1',
+    },
+    familia: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'clave',
+      quarter: 'Q1',
+    },
+    finanzas: {
+      id: generateId('goal'),
+      owner: 'Los dos',
+      priority: 'clave',
+      quarter: 'Q1',
+    },
+  };
+}
 
 export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
   const [activeFilter, setActiveFilter] = useState<GoalCategory | 'all'>('all');
-  const [drafts, setDrafts] = useState<Record<GoalCategory, QuickDraft>>({
-    personal_chamba: { ...DEFAULT_DRAFT },
-    salud: { ...DEFAULT_DRAFT },
-    relacion: { ...DEFAULT_DRAFT },
-    familia: { ...DEFAULT_DRAFT },
-    finanzas: { ...DEFAULT_DRAFT },
-  });
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<
-    QuickDraft & { category: GoalCategory }
-  >({
-    ...DEFAULT_DRAFT,
-    category: 'personal_chamba',
-  });
-
+  const [slots, setSlots] =
+    useState<Record<GoalCategory, SlotDefaults>>(makeInitialSlots);
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
   const totalGoals = goals.length;
   const completedGoals = goals.filter((g) => g.completed).length;
   const claveGoals = goals.filter((g) => g.priority === 'clave').length;
-  const pct = totalGoals > 0 ? Math.round((completedGoals / totalGoals) * 100) : 0;
+  const pct =
+    totalGoals > 0 ? Math.round((completedGoals / totalGoals) * 100) : 0;
 
   const gonzaCount = goals.filter((g) => g.owner === 'Gonza').length;
   const anitaCount = goals.filter((g) => g.owner === 'Anita').length;
   const bothCount = goals.filter((g) => g.owner === 'Los dos').length;
 
-  const updateDraft = (
-    cat: GoalCategory,
-    patch: Partial<QuickDraft>
-  ) => {
-    setDrafts((prev) => ({
-      ...prev,
-      [cat]: { ...prev[cat], ...patch },
-    }));
-  };
-
-  const handleQuickAdd = (e: FormEvent, cat: GoalCategory) => {
-    e.preventDefault();
-    const draft = drafts[cat];
-    const trimmed = draft.title.trim();
-    if (!trimmed) return;
-
-    const catItems = goals.filter((g) => g.category === cat);
-    const maxOrder = catItems.reduce((m, item) => Math.max(m, item.order), -1);
-
-    const newGoal: GoalItem = {
-      id: generateId('goal'),
-      category: cat,
-      title: trimmed,
-      firstStep: draft.firstStep.trim(),
-      owner: draft.owner,
-      priority: draft.priority,
-      quarter: draft.quarter,
-      completed: false,
-      order: maxOrder + 1,
-      isSample: false,
-    };
-
-    onChange([...goals, newGoal]);
-    setDrafts((prev) => ({
-      ...prev,
-      [cat]: { ...prev[cat], title: '', firstStep: '' },
-    }));
-  };
-
-  const toggleGoal = (id: string) => {
+  const updateGoal = (id: string, patch: Partial<GoalItem>) => {
     onChange(
       goals.map((g) =>
-        g.id === id ? { ...g, completed: !g.completed, isSample: false } : g
+        g.id === id ? { ...g, ...patch, isSample: false } : g
       )
     );
   };
@@ -115,38 +89,50 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
     onChange(goals.filter((g) => g.id !== id));
   };
 
-  const startEdit = (goal: GoalItem) => {
-    setEditingId(goal.id);
-    setEditDraft({
-      title: goal.title,
-      firstStep: goal.firstStep,
-      owner: goal.owner,
-      priority: goal.priority,
-      quarter: goal.quarter,
-      category: goal.category,
-    });
+  /**
+   * Promotes the trailing empty slot into a live GoalItem on the VERY FIRST
+   * keystroke while preserving the exact same React `key` (slot.id), so the
+   * input never loses focus and immediately auto-saves & syncs to the other device.
+   */
+  const promoteSlot = (
+    cat: GoalCategory,
+    initial: { title?: string; firstStep?: string }
+  ) => {
+    const slot = slots[cat];
+    const catItems = goals.filter((g) => g.category === cat);
+    const maxOrder = catItems.reduce((m, item) => Math.max(m, item.order), -1);
+
+    const newGoal: GoalItem = {
+      id: slot.id,
+      category: cat,
+      title: initial.title ?? '',
+      firstStep: initial.firstStep ?? '',
+      owner: slot.owner,
+      priority: slot.priority,
+      quarter: slot.quarter,
+      completed: false,
+      order: maxOrder + 1,
+      isSample: false,
+    };
+
+    onChange([...goals, newGoal]);
+    setSlots((prev) => ({
+      ...prev,
+      [cat]: {
+        ...prev[cat],
+        id: generateId('goal'),
+      },
+    }));
   };
 
-  const saveEdit = (id: string) => {
-    const trimmed = editDraft.title.trim();
-    if (!trimmed) return;
-    onChange(
-      goals.map((g) =>
-        g.id === id
-          ? {
-              ...g,
-              title: trimmed,
-              firstStep: editDraft.firstStep.trim(),
-              owner: editDraft.owner,
-              priority: editDraft.priority,
-              quarter: editDraft.quarter,
-              category: editDraft.category,
-              isSample: false,
-            }
-          : g
-      )
-    );
-    setEditingId(null);
+  const updateSlotDefaults = (
+    cat: GoalCategory,
+    patch: Partial<Omit<SlotDefaults, 'id'>>
+  ) => {
+    setSlots((prev) => ({
+      ...prev,
+      [cat]: { ...prev[cat], ...patch },
+    }));
   };
 
   const reorderWithinCategory = (
@@ -193,7 +179,8 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
         <span className="section-pill">Etapa 2 · Plan 2027</span>
         <h2>Metas 2027</h2>
         <p>
-          Objetivos por categoría con primer paso concreto, responsable, prioridad y trimestre.
+          Escribe directo en cualquier categoría — se guarda y sincroniza
+          automáticamente mientras escribes.
         </p>
       </header>
 
@@ -204,7 +191,13 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
           <strong className="summary-value">
             {completedGoals} / {totalGoals} listas ({pct}%)
           </strong>
-          <div className="progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div className="progress-fill" style={{ width: `${pct}%` }} />
           </div>
         </div>
@@ -223,7 +216,11 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
       </section>
 
       {/* Category filter pills */}
-      <div className="filter-pills-row" role="tablist" aria-label="Filtrar metas por categoría">
+      <div
+        className="filter-pills-row"
+        role="tablist"
+        aria-label="Filtrar metas por categoría"
+      >
         <button
           type="button"
           role="tab"
@@ -257,7 +254,7 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
             .filter((g) => g.category === cat.key)
             .sort((a, b) => a.order - b.order);
           const catDone = catGoals.filter((g) => g.completed).length;
-          const draft = drafts[cat.key];
+          const slot = slots[cat.key];
 
           return (
             <section
@@ -278,323 +275,276 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
                 </span>
               </div>
 
-              {/* Inline quick-add form for this bucket */}
-              <form
-                className="inline-add-box"
-                onSubmit={(e) => handleQuickAdd(e, cat.key)}
-              >
-                <div className="goal-form-top">
-                  <input
-                    type="text"
-                    className="input-paper field-grow"
-                    aria-label={`Nueva meta en ${cat.label}`}
-                    placeholder={`Agregar meta en ${cat.label}...`}
-                    value={draft.title}
-                    onChange={(e) =>
-                      updateDraft(cat.key, { title: e.target.value })
-                    }
-                    required
-                  />
-                  <input
-                    type="text"
-                    className="input-paper field-grow"
-                    aria-label={`Primer paso concreto para ${cat.label}`}
-                    placeholder="Primer paso concreto o hábito semanal..."
-                    value={draft.firstStep}
-                    onChange={(e) =>
-                      updateDraft(cat.key, { firstStep: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="goal-form-controls">
-                  <select
-                    className="select-paper"
-                    aria-label={`Responsable en ${cat.label}`}
-                    value={draft.owner}
-                    onChange={(e) =>
-                      updateDraft(cat.key, { owner: e.target.value as Person })
-                    }
-                  >
-                    {PEOPLE.map((p) => (
-                      <option key={p} value={p}>
-                        👤 {p}
-                      </option>
-                    ))}
-                  </select>
+              <ul className="goal-list">
+                {[
+                  ...catGoals.map((goal, idx) => ({
+                    isNew: false as const,
+                    id: goal.id,
+                    goal,
+                    idx,
+                  })),
+                  {
+                    isNew: true as const,
+                    id: slot.id,
+                    slot,
+                  },
+                ].map((row) => {
+                  const isNew = row.isNew;
+                  const goal = isNew ? null : row.goal;
+                  const idx = isNew ? catGoals.length : row.idx;
+                  const ownerVal = isNew ? row.slot.owner : row.goal.owner;
+                  const prioVal = isNew ? row.slot.priority : row.goal.priority;
+                  const quarterVal = isNew
+                    ? row.slot.quarter
+                    : row.goal.quarter;
 
-                  <select
-                    className="select-paper"
-                    aria-label={`Prioridad en ${cat.label}`}
-                    value={draft.priority}
-                    onChange={(e) =>
-                      updateDraft(cat.key, {
-                        priority: e.target.value as GoalPriority,
-                      })
-                    }
-                  >
-                    <option value="clave">🔥 Clave 2027</option>
-                    <option value="importante">⭐ Importante</option>
-                    <option value="ojala">💭 Ojalá</option>
-                  </select>
-
-                  <select
-                    className="select-paper"
-                    aria-label={`Trimestre en ${cat.label}`}
-                    value={draft.quarter}
-                    onChange={(e) =>
-                      updateDraft(cat.key, {
-                        quarter: e.target.value as GoalQuarter,
-                      })
-                    }
-                  >
-                    {GOAL_QUARTERS.map((q) => (
-                      <option key={q} value={q}>
-                        🗓️ {q}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button type="submit" className="btn-pine">
-                    + Agregar meta
-                  </button>
-                </div>
-              </form>
-
-              {catGoals.length === 0 ? (
-                <div className="empty-notebook">
-                  Sin metas en {cat.label} aún.
-                </div>
-              ) : (
-                <ul className="goal-list">
-                  {catGoals.map((goal, idx) => {
-                    const isEditing = editingId === goal.id;
-                    const prioMeta = GOAL_PRIORITY_META[goal.priority];
-
-                    return (
-                      <li
-                        key={goal.id}
-                        className={`goal-row ${goal.completed ? 'is-completed' : ''} ${
-                          draggingId === goal.id ? 'is-dragging' : ''
-                        }`}
-                        draggable={!isEditing}
-                        onDragStart={() => setDraggingId(goal.id)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
+                  return (
+                    <li
+                      key={row.id}
+                      className={`goal-row goal-row-live ${
+                        isNew ? 'goal-row-new' : ''
+                      } ${goal?.completed ? 'is-completed' : ''} ${
+                        goal && draggingId === goal.id ? 'is-dragging' : ''
+                      }`}
+                      data-testid={
+                        isNew ? `new-goal-slot-${cat.key}` : undefined
+                      }
+                      draggable={!isNew}
+                      onDragStart={() => {
+                        if (goal) setDraggingId(goal.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!isNew) e.preventDefault();
+                      }}
+                      onDrop={(e) => {
+                        if (!isNew && goal) {
                           e.preventDefault();
                           if (draggingId && draggingId !== goal.id) {
                             reorderWithinCategory(cat.key, draggingId, idx);
                           }
                           setDraggingId(null);
+                        }
+                      }}
+                      onDragEnd={() => setDraggingId(null)}
+                    >
+                      <button
+                        type="button"
+                        className={`goal-check ${
+                          isNew
+                            ? 'goal-check-add'
+                            : goal?.completed
+                              ? 'is-checked'
+                              : ''
+                        }`}
+                        disabled={isNew}
+                        tabIndex={isNew ? -1 : 0}
+                        onClick={() => {
+                          if (goal) {
+                            updateGoal(goal.id, { completed: !goal.completed });
+                          }
                         }}
-                        onDragEnd={() => setDraggingId(null)}
+                        aria-label={
+                          isNew
+                            ? undefined
+                            : goal?.completed
+                              ? `Desmarcar meta ${goal.title || 'sin título'}`
+                              : `Marcar como cumplida ${goal?.title || 'sin título'}`
+                        }
+                        aria-hidden={isNew ? true : undefined}
+                        aria-pressed={goal ? goal.completed : undefined}
                       >
-                        {isEditing ? (
-                          <div className="edit-inline-panel field-grow">
-                            <input
-                              type="text"
-                              className="input-paper"
-                              aria-label="Editar título de meta"
-                              value={editDraft.title}
-                              onChange={(e) =>
-                                setEditDraft((prev) => ({
-                                  ...prev,
-                                  title: e.target.value,
-                                }))
+                        {isNew ? '+' : goal?.completed ? '✓' : ''}
+                      </button>
+
+                      <div className="goal-live-fields">
+                        <div className="goal-live-inputs">
+                          <input
+                            type="text"
+                            className="input-paper input-goal-title"
+                            aria-label={
+                              isNew
+                                ? `Nueva meta en ${cat.label}`
+                                : `Meta en ${cat.label}`
+                            }
+                            placeholder={
+                              isNew
+                                ? `Escribe una meta en ${cat.label}... (se guarda al escribir)`
+                                : `Meta en ${cat.label}...`
+                            }
+                            value={goal ? goal.title : ''}
+                            onChange={(e) => {
+                              if (isNew) {
+                                if (e.target.value) {
+                                  promoteSlot(cat.key, {
+                                    title: e.target.value,
+                                  });
+                                }
+                              } else if (goal) {
+                                updateGoal(goal.id, { title: e.target.value });
                               }
-                            />
-                            <input
-                              type="text"
-                              className="input-paper"
-                              aria-label="Editar primer paso"
-                              placeholder="Primer paso concreto / hábito"
-                              value={editDraft.firstStep}
-                              onChange={(e) =>
-                                setEditDraft((prev) => ({
-                                  ...prev,
+                            }}
+                          />
+                          <input
+                            type="text"
+                            className="input-paper input-goal-step"
+                            aria-label={
+                              isNew
+                                ? `Primer paso concreto para ${cat.label}`
+                                : `Primer paso para ${goal?.title || cat.label}`
+                            }
+                            placeholder="Primer paso concreto o hábito..."
+                            value={goal ? goal.firstStep : ''}
+                            onChange={(e) => {
+                              if (isNew) {
+                                if (e.target.value) {
+                                  promoteSlot(cat.key, {
+                                    firstStep: e.target.value,
+                                  });
+                                }
+                              } else if (goal) {
+                                updateGoal(goal.id, {
                                   firstStep: e.target.value,
-                                }))
+                                });
                               }
-                            />
-                            <div className="goal-form-controls">
-                              <select
-                                className="select-paper"
-                                value={editDraft.category}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    category: e.target.value as GoalCategory,
-                                  }))
-                                }
-                              >
-                                {GOAL_CATEGORIES.map((c) => (
-                                  <option key={c.key} value={c.key}>
-                                    {c.emoji} {c.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <select
-                                className="select-paper"
-                                value={editDraft.owner}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    owner: e.target.value as Person,
-                                  }))
-                                }
-                              >
-                                {PEOPLE.map((p) => (
-                                  <option key={p} value={p}>
-                                    {p}
-                                  </option>
-                                ))}
-                              </select>
-                              <select
-                                className="select-paper"
-                                value={editDraft.priority}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    priority: e.target.value as GoalPriority,
-                                  }))
-                                }
-                              >
-                                <option value="clave">🔥 Clave 2027</option>
-                                <option value="importante">⭐ Importante</option>
-                                <option value="ojala">💭 Ojalá</option>
-                              </select>
-                              <select
-                                className="select-paper"
-                                value={editDraft.quarter}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    quarter: e.target.value as GoalQuarter,
-                                  }))
-                                }
-                              >
-                                {GOAL_QUARTERS.map((q) => (
-                                  <option key={q} value={q}>
-                                    {q}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                className="btn-pine btn-sm"
-                                onClick={() => saveEdit(goal.id)}
-                              >
-                                Guardar
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-ghost-dark btn-sm"
-                                onClick={() => setEditingId(null)}
-                              >
-                                Cancelar
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className={`goal-check ${goal.completed ? 'is-checked' : ''}`}
-                              onClick={() => toggleGoal(goal.id)}
-                              aria-label={
-                                goal.completed
-                                  ? `Desmarcar meta ${goal.title}`
-                                  : `Marcar como cumplida ${goal.title}`
+                            }}
+                          />
+                        </div>
+
+                        <div className="goal-live-meta">
+                          <select
+                            className={`select-pill-sm person-${ownerVal
+                              .toLowerCase()
+                              .replace(' ', '-')}`}
+                            aria-label={
+                              isNew
+                                ? `Responsable en ${cat.label}`
+                                : `Responsable de ${goal?.title || cat.label}`
+                            }
+                            value={ownerVal}
+                            onChange={(e) => {
+                              const nextOwner = e.target.value as Person;
+                              if (isNew) {
+                                updateSlotDefaults(cat.key, {
+                                  owner: nextOwner,
+                                });
+                              } else if (goal) {
+                                updateGoal(goal.id, { owner: nextOwner });
                               }
-                              aria-pressed={goal.completed}
-                            >
-                              {goal.completed ? '✓' : ''}
-                            </button>
+                            }}
+                          >
+                            {PEOPLE.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
+                              </option>
+                            ))}
+                          </select>
 
-                            <div className="goal-content">
-                              <div className="goal-title-line">
-                                <span className="goal-title">{goal.title}</span>
-                                {goal.isSample && (
-                                  <span className="sample-tag">Ejemplo</span>
-                                )}
-                              </div>
-                              {goal.firstStep && (
-                                <p className="goal-step">
-                                  <strong>Primer paso:</strong> {goal.firstStep}
-                                </p>
-                              )}
-                              <div className="goal-meta-pills">
-                                <span
-                                  className={`person-pill person-${goal.owner
-                                    .toLowerCase()
-                                    .replace(' ', '-')}`}
-                                >
-                                  {goal.owner}
-                                </span>
-                                <span className={`prio-pill prio-${goal.priority}`}>
-                                  {prioMeta.label}
-                                </span>
-                                <span className="quarter-pill">{goal.quarter}</span>
-                              </div>
-                            </div>
+                          <select
+                            className={`select-pill-sm prio-${prioVal}`}
+                            aria-label={
+                              isNew
+                                ? `Prioridad en ${cat.label}`
+                                : `Prioridad de ${goal?.title || cat.label}`
+                            }
+                            value={prioVal}
+                            onChange={(e) => {
+                              const nextPrio = e.target.value as GoalPriority;
+                              if (isNew) {
+                                updateSlotDefaults(cat.key, {
+                                  priority: nextPrio,
+                                });
+                              } else if (goal) {
+                                updateGoal(goal.id, { priority: nextPrio });
+                              }
+                            }}
+                          >
+                            {(
+                              Object.keys(GOAL_PRIORITY_META) as GoalPriority[]
+                            ).map((pk) => (
+                              <option key={pk} value={pk}>
+                                {GOAL_PRIORITY_META[pk].label}
+                              </option>
+                            ))}
+                          </select>
 
-                            <div className="goal-actions">
-                              <span
-                                className="drag-handle"
-                                title="Arrastrar para reordenar"
-                                aria-hidden="true"
-                              >
-                                ⋮⋮
-                              </span>
-                              <button
-                                type="button"
-                                className="btn-icon-soft"
-                                disabled={idx === 0}
-                                onClick={() =>
-                                  reorderWithinCategory(cat.key, goal.id, idx - 1)
-                                }
-                                title="Subir meta"
-                                aria-label={`Subir ${goal.title}`}
-                              >
-                                ↑
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-icon-soft"
-                                disabled={idx === catGoals.length - 1}
-                                onClick={() =>
-                                  reorderWithinCategory(cat.key, goal.id, idx + 1)
-                                }
-                                title="Bajar meta"
-                                aria-label={`Bajar ${goal.title}`}
-                              >
-                                ↓
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-icon-soft"
-                                onClick={() => startEdit(goal)}
-                                title="Editar meta"
-                                aria-label={`Editar ${goal.title}`}
-                              >
-                                ✏️
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-icon-soft btn-danger-soft"
-                                onClick={() => deleteGoal(goal.id)}
-                                title="Eliminar meta"
-                                aria-label={`Eliminar ${goal.title}`}
-                              >
-                                🗑️
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                          <select
+                            className="select-pill-sm quarter-pill"
+                            aria-label={
+                              isNew
+                                ? `Trimestre en ${cat.label}`
+                                : `Trimestre de ${goal?.title || cat.label}`
+                            }
+                            value={quarterVal}
+                            onChange={(e) => {
+                              const nextQ = e.target.value as GoalQuarter;
+                              if (isNew) {
+                                updateSlotDefaults(cat.key, { quarter: nextQ });
+                              } else if (goal) {
+                                updateGoal(goal.id, { quarter: nextQ });
+                              }
+                            }}
+                          >
+                            {GOAL_QUARTERS.map((q) => (
+                              <option key={q} value={q}>
+                                {q}
+                              </option>
+                            ))}
+                          </select>
+
+                          {goal?.isSample && (
+                            <span className="sample-tag">Ejemplo</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isNew && goal && (
+                        <div className="goal-actions">
+                          <span
+                            className="drag-handle"
+                            title="Arrastrar para reordenar"
+                            aria-hidden="true"
+                          >
+                            ⋮⋮
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-icon-soft"
+                            disabled={idx === 0}
+                            onClick={() =>
+                              reorderWithinCategory(cat.key, goal.id, idx - 1)
+                            }
+                            title="Subir meta"
+                            aria-label={`Subir ${goal.title || 'meta'}`}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon-soft"
+                            disabled={idx === catGoals.length - 1}
+                            onClick={() =>
+                              reorderWithinCategory(cat.key, goal.id, idx + 1)
+                            }
+                            title="Bajar meta"
+                            aria-label={`Bajar ${goal.title || 'meta'}`}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon-soft btn-danger-soft"
+                            onClick={() => deleteGoal(goal.id)}
+                            title="Eliminar meta"
+                            aria-label={`Eliminar ${goal.title || 'meta'}`}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </section>
           );
         })}

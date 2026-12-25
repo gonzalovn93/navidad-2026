@@ -13,7 +13,6 @@ function getLanUrls(port) {
     for (const info of list) {
       if (info.family !== 'IPv4' || info.internal) continue;
       const lower = name.toLowerCase();
-      // Deprioritize virtual adapters (Docker, WSL, Hyper-V, VPN)
       const isVirtual =
         lower.includes('vethernet') ||
         lower.includes('wsl') ||
@@ -21,8 +20,14 @@ function getLanUrls(port) {
         lower.includes('vmware') ||
         lower.includes('virtual') ||
         lower.includes('tailscale');
-      const isWifi = lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan');
-      const score = (isWifi ? 3 : 1) + (isVirtual ? -10 : 0) + (info.address.startsWith('192.168.') ? 2 : 0);
+      const isWifi =
+        lower.includes('wi-fi') ||
+        lower.includes('wifi') ||
+        lower.includes('wlan');
+      const score =
+        (isWifi ? 3 : 1) +
+        (isVirtual ? -10 : 0) +
+        (info.address.startsWith('192.168.') ? 2 : 0);
       candidates.push({ url: `http://${info.address}:${port}`, score });
     }
   }
@@ -45,7 +50,7 @@ function readPersistedState(filePath) {
       };
     }
   } catch {
-    // Ignore corrupted local sync file and start fresh
+    // Ignore corrupted local sync file
   }
   return { revision: 0, state: null };
 }
@@ -60,7 +65,7 @@ function writePersistedState(filePath, payload) {
     try {
       fs.writeFileSync(filePath, json, 'utf8');
     } catch {
-      // Ignore write failures cleanly
+      // Ignore transient lock
     }
   }
 }
@@ -90,12 +95,99 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
+function mergeById(serverArr, incomingArr, deletedSet) {
+  const safeServer = Array.isArray(serverArr) ? serverArr : [];
+  const safeIncoming = Array.isArray(incomingArr) ? incomingArr : [];
+  const map = new Map();
+
+  for (const item of safeServer) {
+    if (item && item.id && !deletedSet.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of safeIncoming) {
+    if (item && item.id) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Conflict-safe merge used whenever a client sends a PUT based on an older
+ * revision (e.g. Gonza and Anita editing simultaneously on two devices or a
+ * mobile tab waking up from sleep). Preserves items added by both devices.
+ */
+function mergeConcurrentStates(serverState, incomingState, deletedIds) {
+  if (!serverState) return incomingState;
+  const deletedSet = new Set(Array.isArray(deletedIds) ? deletedIds : []);
+
+  // Merge trivia records per question without dropping either partner's lock
+  const mergedRecords = {
+    ...(serverState.triviaSession?.records || {}),
+  };
+  const incomingRecords = incomingState.triviaSession?.records || {};
+  for (const [qId, incRec] of Object.entries(incomingRecords)) {
+    const srvRec = mergedRecords[qId];
+    if (!srvRec) {
+      mergedRecords[qId] = incRec;
+    } else {
+      mergedRecords[qId] = {
+        ...srvRec,
+        ...incRec,
+        gonzaAnswer: incRec.gonzaAnswer || srvRec.gonzaAnswer,
+        anitaAnswer: incRec.anitaAnswer || srvRec.anitaAnswer,
+        gonzaLocked: Boolean(incRec.gonzaLocked || srvRec.gonzaLocked),
+        anitaLocked: Boolean(incRec.anitaLocked || srvRec.anitaLocked),
+        revealed: Boolean(incRec.revealed || srvRec.revealed),
+        outcome: incRec.outcome ?? srvRec.outcome,
+      };
+    }
+  }
+
+  return {
+    ...serverState,
+    ...incomingState,
+    recap: {
+      awards: {
+        ...(serverState.recap?.awards || {}),
+        ...(incomingState.recap?.awards || {}),
+      },
+      moments: mergeById(
+        serverState.recap?.moments,
+        incomingState.recap?.moments,
+        deletedSet
+      ),
+      reflections: {
+        ...(serverState.recap?.reflections || {}),
+        ...(incomingState.recap?.reflections || {}),
+      },
+    },
+    goals: mergeById(serverState.goals, incomingState.goals, deletedSet),
+    trips: mergeById(serverState.trips, incomingState.trips, deletedSet),
+    wishes: mergeById(serverState.wishes, incomingState.wishes, deletedSet),
+    triviaQuestions: mergeById(
+      serverState.triviaQuestions,
+      incomingState.triviaQuestions,
+      deletedSet
+    ),
+    triviaSession: {
+      ...(serverState.triviaSession || {}),
+      ...(incomingState.triviaSession || {}),
+      records: mergedRecords,
+    },
+  };
+}
+
 export function lanSyncPlugin() {
   return {
     name: 'vite-lan-sync',
     apply: 'serve',
     configureServer(server) {
-      const stateFilePath = path.resolve(process.cwd(), STATE_FILE);
+      const stateFilePath = path.resolve(
+        process.cwd(),
+        process.env.PLAN_STATE_FILE || STATE_FILE
+      );
       let { revision, state: sharedState } = readPersistedState(stateFilePath);
 
       /** @type {Map<string, import('node:http').ServerResponse>} */
@@ -128,7 +220,9 @@ export function lanSyncPlugin() {
         const port = getActivePort();
         const urls = getLanUrls(port);
         if (urls.length > 0 && server.config.server.host) {
-          console.log(`\n  📶 Wi-Fi Sync activo → Abrir en otro dispositivo: ${urls[0]}\n`);
+          console.log(
+            `\n  📶 Wi-Fi Sync activo → Abrir en otro dispositivo: ${urls[0]}\n`
+          );
         }
       });
 
@@ -165,24 +259,53 @@ export function lanSyncPlugin() {
         if (pathname === '/api/sync/state' && req.method === 'PUT') {
           try {
             const body = await readJsonBody(req);
-            if (!body || typeof body !== 'object' || !body.state || typeof body.state !== 'object') {
+            if (
+              !body ||
+              typeof body !== 'object' ||
+              !body.state ||
+              typeof body.state !== 'object'
+            ) {
               res.statusCode = 400;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ error: 'Estado inválido' }));
               return;
             }
-            const senderId = typeof body.clientId === 'string' ? body.clientId : null;
+            const senderId =
+              typeof body.clientId === 'string' ? body.clientId : null;
+            const baseRevision =
+              typeof body.baseRevision === 'number'
+                ? body.baseRevision
+                : revision;
+            const isConcurrent = sharedState !== null && baseRevision < revision;
+
+            const nextState = isConcurrent
+              ? mergeConcurrentStates(sharedState, body.state, body.deletedIds)
+              : body.state;
+
             revision += 1;
-            sharedState = body.state;
+            sharedState = nextState;
             writePersistedState(stateFilePath, {
               revision,
               updatedAt: new Date().toISOString(),
               state: sharedState,
             });
-            broadcast('state', { revision, senderId, state: sharedState }, senderId);
+
+            // Broadcast to other clients (and return merged state to sender if concurrent)
+            broadcast(
+              'state',
+              { revision, senderId, state: sharedState },
+              senderId
+            );
 
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify({ ok: true, revision }));
+            res.end(
+              JSON.stringify({
+                ok: true,
+                revision,
+                merged: isConcurrent,
+                state: isConcurrent ? sharedState : undefined,
+              })
+            );
           } catch {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');

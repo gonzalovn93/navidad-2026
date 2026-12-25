@@ -61,8 +61,18 @@ function makeClientId(): string {
   return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function collectIds(state: SharedPlanData): Set<string> {
+  const ids = new Set<string>();
+  state.goals?.forEach((g) => ids.add(g.id));
+  state.trips?.forEach((t) => ids.add(t.id));
+  state.wishes?.forEach((w) => ids.add(w.id));
+  state.recap?.moments?.forEach((m) => ids.add(m.id));
+  state.triviaQuestions?.forEach((q) => ids.add(q.id));
+  return ids;
+}
+
 export function useLanSync(
-  initialStateRef: React.MutableRefObject<PlanState>,
+  stateRef: React.MutableRefObject<PlanState>,
   onRemoteState: (remote: SharedPlanData) => void
 ): LanSyncStatus {
   const isAvailable =
@@ -75,40 +85,99 @@ export function useLanSync(
   const clientIdRef = useRef<string>(makeClientId());
   const revisionRef = useRef<number>(0);
   const pushTimerRef = useRef<number | null>(null);
+  const pendingStateRef = useRef<PlanState | null>(null);
+  const lastSyncedIdsRef = useRef<Set<string>>(
+    collectIds(extractSharedPlan(stateRef.current))
+  );
+  const deletedSinceSyncRef = useRef<Set<string>>(new Set());
+
   const onRemoteRef = useRef(onRemoteState);
   onRemoteRef.current = onRemoteState;
 
-  const sendStateNow = useCallback(async (stateToSend: PlanState) => {
+  const pullLatestState = useCallback(async () => {
     try {
-      const res = await fetch('./api/sync/state', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clientId: clientIdRef.current,
-          state: extractSharedPlan(stateToSend),
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { revision?: number };
-        if (typeof data.revision === 'number') {
-          revisionRef.current = Math.max(revisionRef.current, data.revision);
-        }
+      const stateRes = await fetch('./api/sync/state', { cache: 'no-store' });
+      if (!stateRes.ok) return;
+      const payload = (await stateRes.json()) as {
+        revision?: number;
+        state?: SharedPlanData | null;
+      };
+      if (
+        payload.state &&
+        typeof payload.revision === 'number' &&
+        payload.revision > revisionRef.current
+      ) {
+        revisionRef.current = payload.revision;
+        lastSyncedIdsRef.current = collectIds(payload.state);
+        onRemoteRef.current(payload.state);
       }
     } catch {
-      // Offline / dev server closed; localStorage still holds the full state
+      // ignore transient network drop
     }
   }, []);
+
+  const sendStateNow = useCallback(
+    async (stateToSend: PlanState, keepalive = false) => {
+      const shared = extractSharedPlan(stateToSend);
+      const nextIds = collectIds(shared);
+      for (const oldId of lastSyncedIdsRef.current) {
+        if (!nextIds.has(oldId)) {
+          deletedSinceSyncRef.current.add(oldId);
+        }
+      }
+      const deletedIds = Array.from(deletedSinceSyncRef.current);
+
+      try {
+        const res = await fetch('./api/sync/state', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive,
+          body: JSON.stringify({
+            clientId: clientIdRef.current,
+            baseRevision: revisionRef.current,
+            deletedIds,
+            state: shared,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            revision?: number;
+            merged?: boolean;
+            state?: SharedPlanData;
+          };
+          if (typeof data.revision === 'number') {
+            revisionRef.current = Math.max(revisionRef.current, data.revision);
+          }
+          deletedSinceSyncRef.current.clear();
+          if (data.merged && data.state && !pendingStateRef.current) {
+            lastSyncedIdsRef.current = collectIds(data.state);
+            onRemoteRef.current(data.state);
+          } else {
+            lastSyncedIdsRef.current = nextIds;
+          }
+        }
+      } catch {
+        // Offline / server closed; localStorage still holds the full state
+      }
+    },
+    []
+  );
 
   const pushUpdate = useCallback(
     (nextState: PlanState) => {
       if (!isAvailable) return;
+      pendingStateRef.current = nextState;
       if (pushTimerRef.current !== null) {
         window.clearTimeout(pushTimerRef.current);
       }
       pushTimerRef.current = window.setTimeout(() => {
         pushTimerRef.current = null;
-        void sendStateNow(nextState);
-      }, 220);
+        const latest = pendingStateRef.current;
+        pendingStateRef.current = null;
+        if (latest) {
+          void sendStateNow(latest);
+        }
+      }, 120);
     },
     [isAvailable, sendStateNow]
   );
@@ -144,10 +213,10 @@ export function useLanSync(
           };
           if (payload.state && (payload.revision ?? 0) > 0) {
             revisionRef.current = payload.revision ?? 1;
+            lastSyncedIdsRef.current = collectIds(payload.state);
             onRemoteRef.current(payload.state);
           } else {
-            // Seed brand-new LAN session from this device's current state
-            await sendStateNow(initialStateRef.current);
+            await sendStateNow(stateRef.current);
           }
         }
       } catch {
@@ -168,8 +237,12 @@ export function useLanSync(
             revision?: number;
           };
           if (typeof data.clients === 'number') setClientsCount(data.clients);
-          if (typeof data.revision === 'number') {
-            revisionRef.current = Math.max(revisionRef.current, data.revision);
+          // Re-sync automatically if mobile tab reconnected behind server revision!
+          if (
+            typeof data.revision === 'number' &&
+            data.revision > revisionRef.current
+          ) {
+            void pullLatestState();
           }
         } catch {
           // ignore
@@ -202,9 +275,21 @@ export function useLanSync(
           ) {
             return;
           }
+          // If this device has an unsent keystroke queued, flush it so server merges both!
+          if (pendingStateRef.current) {
+            const toFlush = pendingStateRef.current;
+            pendingStateRef.current = null;
+            if (pushTimerRef.current !== null) {
+              window.clearTimeout(pushTimerRef.current);
+              pushTimerRef.current = null;
+            }
+            void sendStateNow(toFlush);
+            return;
+          }
           if (typeof data.revision === 'number') {
             revisionRef.current = data.revision;
           }
+          lastSyncedIdsRef.current = collectIds(data.state);
           onRemoteRef.current(data.state);
         } catch {
           // ignore
@@ -216,17 +301,40 @@ export function useLanSync(
       };
     };
 
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void pullLatestState();
+      }
+    };
+
+    const handlePageHide = () => {
+      if (pendingStateRef.current) {
+        const latest = pendingStateRef.current;
+        pendingStateRef.current = null;
+        if (pushTimerRef.current !== null) {
+          window.clearTimeout(pushTimerRef.current);
+          pushTimerRef.current = null;
+        }
+        void sendStateNow(latest, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
     void bootstrap();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
       if (pushTimerRef.current !== null) {
         window.clearTimeout(pushTimerRef.current);
         pushTimerRef.current = null;
       }
       eventSource?.close();
     };
-  }, [isAvailable, initialStateRef, sendStateNow]);
+  }, [isAvailable, stateRef, sendStateNow, pullLatestState]);
 
   return {
     available: isAvailable,
