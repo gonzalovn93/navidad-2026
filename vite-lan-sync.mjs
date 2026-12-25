@@ -39,7 +39,7 @@ function getLanUrls(port) {
 function readPersistedState(filePath) {
   try {
     if (!fs.existsSync(filePath)) {
-      return { revision: 0, state: null };
+      return { revision: 0, state: null, tombstones: {} };
     }
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
@@ -47,18 +47,45 @@ function readPersistedState(filePath) {
       return {
         revision: Number(parsed.revision) || 1,
         state: parsed.state,
+        tombstones:
+          parsed.tombstones && typeof parsed.tombstones === 'object'
+            ? parsed.tombstones
+            : {},
       };
     }
   } catch {
-    // Ignore corrupted local sync file
+    // Try rolling backup if main file got interrupted mid-write
+    try {
+      const bakPath = `${filePath}.bak`;
+      if (fs.existsSync(bakPath)) {
+        const parsed = JSON.parse(fs.readFileSync(bakPath, 'utf8'));
+        if (parsed && parsed.state) {
+          return {
+            revision: Number(parsed.revision) || 1,
+            state: parsed.state,
+            tombstones: parsed.tombstones || {},
+          };
+        }
+      }
+    } catch {
+      // Ignore
+    }
   }
-  return { revision: 0, state: null };
+  return { revision: 0, state: null, tombstones: {} };
 }
 
 function writePersistedState(filePath, payload) {
   const json = JSON.stringify(payload, null, 2);
   const tmpPath = `${filePath}.tmp`;
+  const bakPath = `${filePath}.bak`;
   try {
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.copyFileSync(filePath, bakPath);
+      } catch {
+        // Ignore backup copy lock
+      }
+    }
     fs.writeFileSync(tmpPath, json, 'utf8');
     fs.renameSync(tmpPath, filePath);
   } catch {
@@ -95,152 +122,182 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
-function mergeListByDiff(serverArr, incomingArr, modifiedSet, deletedSet) {
-  const safeServer = Array.isArray(serverArr) ? serverArr : [];
-  const safeIncoming = Array.isArray(incomingArr) ? incomingArr : [];
-  const hasDiffInfo = modifiedSet !== null;
-
+/**
+ * Append-safe LWW-Element-Set CRDT merge on the server.
+ * An item is ONLY ever deleted if explicitly recorded in `tombstones`!
+ * Stale/reconnecting/out-of-order clients can NEVER drop another device's items.
+ */
+function mergeListServerCRDT(serverArr, incomingArr, tombstones) {
   const map = new Map();
-  for (const item of safeServer) {
-    if (item && item.id && !deletedSet.has(item.id)) {
-      map.set(item.id, item);
-    }
+  for (const item of Array.isArray(serverArr) ? serverArr : []) {
+    if (!item?.id) continue;
+    const deletedAt = tombstones[item.id];
+    if (deletedAt && deletedAt >= (item.updatedAt || 0)) continue;
+    map.set(item.id, item);
   }
-  for (const item of safeIncoming) {
-    if (!item || !item.id) continue;
-    if (!map.has(item.id) || !hasDiffInfo || modifiedSet.has(item.id)) {
+  for (const item of Array.isArray(incomingArr) ? incomingArr : []) {
+    if (!item?.id) continue;
+    const deletedAt = tombstones[item.id];
+    if (deletedAt && deletedAt >= (item.updatedAt || 0)) continue;
+
+    const existing = map.get(item.id);
+    if (!existing) {
       map.set(item.id, item);
+    } else {
+      const existingTs = Number(existing.updatedAt) || 0;
+      const incomingTs = Number(item.updatedAt) || 0;
+      if (incomingTs > existingTs) {
+        map.set(item.id, item);
+      } else if (incomingTs === existingTs) {
+        // Equal/legacy timestamp: keep whichever isn't sample or has newer content
+        if (existing.isSample && !item.isSample) {
+          map.set(item.id, item);
+        } else if (
+          JSON.stringify(item).length > JSON.stringify(existing).length
+        ) {
+          map.set(item.id, item);
+        }
+      }
     }
   }
   return Array.from(map.values());
 }
 
-/**
- * 3-way field-level concurrent merge when two devices edit simultaneously.
- * Only fields/items actually modified by the incoming client overwrite server
- * values, preserving concurrent edits made by the other partner on any page.
- */
-function mergeConcurrentStates(serverState, incomingState, diff) {
-  if (!serverState) return incomingState;
+function mergeServerStatesCRDT(serverState, incomingState, tombstones, isFullReplace = false) {
+  if (!serverState || isFullReplace) {
+    return incomingState;
+  }
 
-  const deletedSet = new Set(Array.isArray(diff?.deletedIds) ? diff.deletedIds : []);
-  const modifiedItemSet = Array.isArray(diff?.modifiedItemIds)
-    ? new Set(diff.modifiedItemIds)
-    : null;
-  const modifiedAwards = Array.isArray(diff?.modifiedAwards)
-    ? new Set(diff.modifiedAwards)
-    : null;
-  const modifiedReflections = Array.isArray(diff?.modifiedReflections)
-    ? new Set(diff.modifiedReflections)
-    : null;
-  const modifiedAnchorMonths = Array.isArray(diff?.modifiedAnchorMonths)
-    ? new Set(diff.modifiedAnchorMonths)
-    : null;
-  const modifiedDecks = Array.isArray(diff?.modifiedDecks)
-    ? new Set(diff.modifiedDecks)
-    : null;
-
-  // 1. Awards (per award slot)
+  // 1. Awards (per-slot LWW)
   const mergedAwards = { ...(serverState.recap?.awards || {}) };
-  for (const [k, v] of Object.entries(incomingState.recap?.awards || {})) {
-    if (!modifiedAwards || modifiedAwards.has(k)) {
-      mergedAwards[k] = v;
-    }
-  }
-
-  // 2. Reflections (per prompt field)
-  const mergedReflections = { ...(serverState.recap?.reflections || {}) };
-  for (const field of ['grateful', 'learned', 'leaveBehind', 'isSample']) {
-    if (
-      incomingState.recap?.reflections &&
-      (!modifiedReflections || modifiedReflections.has(field))
-    ) {
-      mergedReflections[field] = incomingState.recap.reflections[field];
-    }
-  }
-
-  // 3. Month anchors (per month 0..11)
-  const mergedAnchors = { ...(serverState.monthAnchors || {}) };
-  for (const [m, v] of Object.entries(incomingState.monthAnchors || {})) {
-    if (!modifiedAnchorMonths || modifiedAnchorMonths.has(String(m))) {
-      mergedAnchors[m] = v;
-    }
-  }
-
-  // 4. Ruleta decks (per deck key)
-  const mergedDecks = { ...(serverState.ruletaDecks || {}) };
-  for (const [k, v] of Object.entries(incomingState.ruletaDecks || {})) {
-    if (!modifiedDecks || modifiedDecks.has(k)) {
-      mergedDecks[k] = v;
-    }
-  }
-
-  // 5. Trivia records (per question, preserving both partners' locks)
-  const mergedRecords = {
-    ...(serverState.triviaSession?.records || {}),
-  };
-  const incomingRecords = incomingState.triviaSession?.records || {};
-  for (const [qId, incRec] of Object.entries(incomingRecords)) {
-    const srvRec = mergedRecords[qId];
-    if (!srvRec) {
-      mergedRecords[qId] = incRec;
+  for (const [k, incVal] of Object.entries(incomingState.recap?.awards || {})) {
+    const srvVal = mergedAwards[k];
+    if (!srvVal) {
+      mergedAwards[k] = incVal;
     } else {
-      mergedRecords[qId] = {
-        ...srvRec,
-        ...incRec,
-        gonzaAnswer: incRec.gonzaAnswer || srvRec.gonzaAnswer,
-        anitaAnswer: incRec.anitaAnswer || srvRec.anitaAnswer,
-        gonzaLocked: Boolean(incRec.gonzaLocked || srvRec.gonzaLocked),
-        anitaLocked: Boolean(incRec.anitaLocked || srvRec.anitaLocked),
-        revealed: Boolean(incRec.revealed || srvRec.revealed),
-        outcome: incRec.outcome ?? srvRec.outcome,
-      };
+      const srvTs = Number(srvVal.updatedAt) || 0;
+      const incTs = Number(incVal?.updatedAt) || 0;
+      if (incTs > srvTs || (incTs === srvTs && srvVal.isSample && !incVal?.isSample)) {
+        mergedAwards[k] = incVal;
+      }
+    }
+  }
+
+  // 2. Reflections (per-field LWW)
+  const srvRefl = serverState.recap?.reflections || {
+    grateful: '',
+    learned: '',
+    leaveBehind: '',
+  };
+  const incRefl = incomingState.recap?.reflections || srvRefl;
+  const pickRefl = (field, tsField) => {
+    const st = Number(srvRefl[tsField]) || 0;
+    const it = Number(incRefl[tsField]) || 0;
+    if (it > st) return { val: incRefl[field] ?? '', ts: it };
+    if (st > it) return { val: srvRefl[field] ?? '', ts: st };
+    if (srvRefl.isSample && !incRefl.isSample) {
+      return { val: incRefl[field] ?? '', ts: it };
+    }
+    const sv = srvRefl[field] ?? '';
+    const iv = incRefl[field] ?? '';
+    return iv.length > sv.length ? { val: iv, ts: it } : { val: sv, ts: st };
+  };
+  const rg = pickRefl('grateful', 'gratefulUpdatedAt');
+  const rl = pickRefl('learned', 'learnedUpdatedAt');
+  const rlb = pickRefl('leaveBehind', 'leaveBehindUpdatedAt');
+
+  // 3. Month anchors (per-month LWW)
+  const mergedAnchors = { ...(serverState.monthAnchors || {}) };
+  for (const [m, incA] of Object.entries(incomingState.monthAnchors || {})) {
+    const srvA = mergedAnchors[m];
+    if (!srvA) {
+      mergedAnchors[m] = incA;
+    } else {
+      const st = Number(srvA.updatedAt) || 0;
+      const it = Number(incA?.updatedAt) || 0;
+      if (it > st || (it === st && srvA.isSample && !incA?.isSample)) {
+        mergedAnchors[m] = incA;
+      }
+    }
+  }
+
+  // 4. Ruleta decks (prefer incoming if incoming is strictly newer timestamp)
+  const srvUpdatedMs = Date.parse(serverState.updatedAt || '') || 0;
+  const incUpdatedMs = Date.parse(incomingState.updatedAt || '') || 0;
+  const mergedDecks =
+    incUpdatedMs >= srvUpdatedMs
+      ? { ...(serverState.ruletaDecks || {}), ...(incomingState.ruletaDecks || {}) }
+      : { ...(incomingState.ruletaDecks || {}), ...(serverState.ruletaDecks || {}) };
+
+  // 5. Trivia records (union locks & answers per question, unless reset)
+  const mergedRecords = { ...(serverState.triviaSession?.records || {}) };
+  const incRecords = incomingState.triviaSession?.records || {};
+  const isReset =
+    incUpdatedMs > srvUpdatedMs &&
+    Object.keys(incRecords).length === 0 &&
+    incomingState.triviaSession?.currentIndex === 0 &&
+    incomingState.triviaSession?.finished === false &&
+    Object.keys(mergedRecords).length > 0 &&
+    Boolean(incomingState._triviaReset);
+
+  const finalRecords = isReset ? {} : mergedRecords;
+  if (!isReset) {
+    for (const [qId, incRec] of Object.entries(incRecords)) {
+      const srvRec = finalRecords[qId];
+      if (!srvRec) {
+        finalRecords[qId] = incRec;
+      } else {
+        finalRecords[qId] = {
+          ...srvRec,
+          ...incRec,
+          gonzaAnswer: incRec.gonzaAnswer || srvRec.gonzaAnswer,
+          anitaAnswer: incRec.anitaAnswer || srvRec.anitaAnswer,
+          gonzaLocked: Boolean(incRec.gonzaLocked || srvRec.gonzaLocked),
+          anitaLocked: Boolean(incRec.anitaLocked || srvRec.anitaLocked),
+          revealed: Boolean(incRec.revealed || srvRec.revealed),
+          outcome: incRec.outcome ?? srvRec.outcome,
+        };
+      }
     }
   }
 
   return {
-    ...serverState,
-    ...incomingState,
+    updatedAt:
+      incUpdatedMs >= srvUpdatedMs
+        ? incomingState.updatedAt
+        : serverState.updatedAt,
     recap: {
       awards: mergedAwards,
-      moments: mergeListByDiff(
+      moments: mergeListServerCRDT(
         serverState.recap?.moments,
         incomingState.recap?.moments,
-        modifiedItemSet,
-        deletedSet
+        tombstones
       ),
-      reflections: mergedReflections,
+      reflections: {
+        grateful: rg.val,
+        gratefulUpdatedAt: rg.ts || undefined,
+        learned: rl.val,
+        learnedUpdatedAt: rl.ts || undefined,
+        leaveBehind: rlb.val,
+        leaveBehindUpdatedAt: rlb.ts || undefined,
+        isSample: Boolean(srvRefl.isSample && incRefl.isSample),
+      },
     },
-    goals: mergeListByDiff(
-      serverState.goals,
-      incomingState.goals,
-      modifiedItemSet,
-      deletedSet
-    ),
-    trips: mergeListByDiff(
-      serverState.trips,
-      incomingState.trips,
-      modifiedItemSet,
-      deletedSet
-    ),
+    goals: mergeListServerCRDT(serverState.goals, incomingState.goals, tombstones),
+    trips: mergeListServerCRDT(serverState.trips, incomingState.trips, tombstones),
     monthAnchors: mergedAnchors,
-    wishes: mergeListByDiff(
-      serverState.wishes,
-      incomingState.wishes,
-      modifiedItemSet,
-      deletedSet
-    ),
+    wishes: mergeListServerCRDT(serverState.wishes, incomingState.wishes, tombstones),
     ruletaDecks: mergedDecks,
-    triviaQuestions: mergeListByDiff(
+    triviaQuestions: mergeListServerCRDT(
       serverState.triviaQuestions,
       incomingState.triviaQuestions,
-      modifiedItemSet,
-      deletedSet
+      tombstones
     ),
     triviaSession: {
-      ...(serverState.triviaSession || {}),
-      ...(incomingState.triviaSession || {}),
-      records: mergedRecords,
+      ...(incUpdatedMs >= srvUpdatedMs
+        ? incomingState.triviaSession
+        : serverState.triviaSession),
+      records: finalRecords,
     },
   };
 }
@@ -254,7 +311,8 @@ export function lanSyncPlugin() {
         process.cwd(),
         process.env.PLAN_STATE_FILE || STATE_FILE
       );
-      let { revision, state: sharedState } = readPersistedState(stateFilePath);
+      let { revision, state: sharedState, tombstones } =
+        readPersistedState(stateFilePath);
 
       /** @type {Map<string, import('node:http').ServerResponse>} */
       const clients = new Map();
@@ -318,7 +376,7 @@ export function lanSyncPlugin() {
         if (pathname === '/api/sync/state' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
-          res.end(JSON.stringify({ revision, state: sharedState }));
+          res.end(JSON.stringify({ revision, state: sharedState, tombstones }));
           return;
         }
 
@@ -338,27 +396,39 @@ export function lanSyncPlugin() {
             }
             const senderId =
               typeof body.clientId === 'string' ? body.clientId : null;
-            const baseRevision =
-              typeof body.baseRevision === 'number'
-                ? body.baseRevision
-                : revision;
-            const isConcurrent = sharedState !== null && baseRevision < revision;
+            const isFullReplace = Boolean(body.replaceAll);
 
-            const nextState = isConcurrent
-              ? mergeConcurrentStates(sharedState, body.state, body.diff || { deletedIds: body.deletedIds })
-              : body.state;
+            if (isFullReplace) {
+              tombstones = {};
+            } else if (body.tombstones && typeof body.tombstones === 'object') {
+              for (const [id, ts] of Object.entries(body.tombstones)) {
+                const numTs = Number(ts) || Date.now();
+                if (!tombstones[id] || numTs > tombstones[id]) {
+                  tombstones[id] = numTs;
+                }
+              }
+            }
+
+            // ALWAYS CRDT-merge on the server (never blindly drop non-tombstoned items!)
+            const nextState = mergeServerStatesCRDT(
+              sharedState,
+              body.state,
+              tombstones,
+              isFullReplace
+            );
 
             revision += 1;
             sharedState = nextState;
             writePersistedState(stateFilePath, {
               revision,
               updatedAt: new Date().toISOString(),
+              tombstones,
               state: sharedState,
             });
 
             broadcast(
               'state',
-              { revision, senderId, state: sharedState },
+              { revision, senderId, state: sharedState, tombstones },
               senderId
             );
 
@@ -367,8 +437,8 @@ export function lanSyncPlugin() {
               JSON.stringify({
                 ok: true,
                 revision,
-                merged: isConcurrent,
-                state: isConcurrent ? sharedState : undefined,
+                tombstones,
+                state: sharedState,
               })
             );
           } catch {

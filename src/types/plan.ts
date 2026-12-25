@@ -10,6 +10,7 @@ export interface AwardEntry {
   title: string;
   detail: string;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export interface RecapMoment {
@@ -19,6 +20,7 @@ export interface RecapMoment {
   note: string;
   suggestedBy: Person;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export interface RecapReflections {
@@ -26,6 +28,9 @@ export interface RecapReflections {
   learned: string;
   leaveBehind: string;
   isSample?: boolean;
+  gratefulUpdatedAt?: number;
+  learnedUpdatedAt?: number;
+  leaveBehindUpdatedAt?: number;
 }
 
 export interface Recap2026State {
@@ -56,6 +61,7 @@ export interface GoalItem {
   completed: boolean;
   order: number;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export type TripType =
@@ -78,6 +84,7 @@ export interface TripItem {
   status: TripStatus;
   notes: string;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export interface MonthAnchor {
@@ -85,6 +92,7 @@ export interface MonthAnchor {
   label: string;
   isSpecial: boolean;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export type WishCategory =
@@ -107,6 +115,7 @@ export interface WishStar {
   rotation: number;
   scale: number;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export type RuletaDeckKey =
@@ -126,6 +135,7 @@ export interface TriviaQuestion {
   id: string;
   prompt: string;
   isSample?: boolean;
+  updatedAt?: number;
 }
 
 export type TriviaOutcome = 'match' | 'gonza' | 'anita' | 'laugh';

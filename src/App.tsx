@@ -84,7 +84,11 @@ export default function App() {
   const snowEngineRef = useRef<SnowCanvasEngine | null>(null);
 
   const handleRemotePlan = useCallback((remote: SharedPlanData) => {
-    setState((prev) => mergeSharedPlan(prev, remote));
+    setState((prev) => {
+      const merged = mergeSharedPlan(prev, remote);
+      stateRef.current = merged;
+      return merged;
+    });
   }, []);
 
   const lanSync = useLanSync(stateRef, handleRemotePlan);
@@ -177,20 +181,42 @@ export default function App() {
     };
   }, [state.ambiente.fogataMode]);
 
+  const collectAllIds = (s: PlanState): Set<string> => {
+    const ids = new Set<string>();
+    s.goals.forEach((g) => ids.add(g.id));
+    s.trips.forEach((t) => ids.add(t.id));
+    s.wishes.forEach((w) => ids.add(w.id));
+    s.recap.moments.forEach((m) => ids.add(m.id));
+    s.triviaQuestions.forEach((q) => ids.add(q.id));
+    return ids;
+  };
+
   const updateState = (
     updater: (prev: PlanState) => PlanState,
-    syncToLan = true
+    syncToLan = true,
+    replaceAll = false
   ) => {
-    setState((prev) => {
-      const next: PlanState = {
-        ...updater(prev),
-        updatedAt: new Date().toISOString(),
-      };
-      if (syncToLan) {
-        lanSync.pushUpdate(next);
+    const prev = stateRef.current;
+    const next: PlanState = {
+      ...updater(prev),
+      updatedAt: new Date().toISOString(),
+    };
+    stateRef.current = next;
+    setState(next);
+
+    if (syncToLan) {
+      let deletedIds: string[] | undefined;
+      if (!replaceAll) {
+        const prevIds = collectAllIds(prev);
+        const nextIds = collectAllIds(next);
+        const removed: string[] = [];
+        for (const id of prevIds) {
+          if (!nextIds.has(id)) removed.push(id);
+        }
+        if (removed.length > 0) deletedIds = removed;
       }
-      return next;
-    });
+      lanSync.pushUpdate(next, { deletedIds, replaceAll });
+    }
   };
 
   const updateAmbiente = (patch: Partial<AmbienteSettings>) => {
@@ -232,11 +258,15 @@ export default function App() {
 
   const handleRestoreDefaults = () => {
     const fresh = createDefaultPlanState();
-    updateState((prev) => ({
-      ...fresh,
-      envelopeOpened: true,
-      ambiente: prev.ambiente,
-    }));
+    updateState(
+      (prev) => ({
+        ...fresh,
+        envelopeOpened: true,
+        ambiente: prev.ambiente,
+      }),
+      true,
+      true
+    );
     setSampleNotice('Ejemplos iniciales cargados.');
     window.setTimeout(() => setSampleNotice(null), 3000);
   };
@@ -315,7 +345,13 @@ export default function App() {
                     Wi-Fi · {Math.max(1, lanSync.clientsCount)}{' '}
                     {Math.max(1, lanSync.clientsCount) === 1
                       ? 'equipo'
-                      : 'equipos'}
+                      : 'equipos'}{' '}
+                    ·{' '}
+                    {lanSync.syncHealth === 'retrying'
+                      ? 'Reintentando...'
+                      : lanSync.syncHealth === 'saving'
+                        ? 'Guardando...'
+                        : '✓ Guardado'}
                   </span>
                 </button>
 
@@ -756,10 +792,14 @@ export default function App() {
         state={state}
         onClose={() => setExportOpen(false)}
         onImportState={(restored) => {
-          updateState(() => ({
-            ...restored,
-            envelopeOpened: true,
-          }));
+          updateState(
+            () => ({
+              ...restored,
+              envelopeOpened: true,
+            }),
+            true,
+            true
+          );
         }}
       />
     </div>

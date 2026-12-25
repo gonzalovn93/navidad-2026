@@ -101,9 +101,10 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
     wishes.find((w) => w.id === selectedId) ?? wishes[0] ?? null;
 
   const updateWish = (id: string, patch: Partial<WishStar>) => {
+    const now = Date.now();
     onChange(
       wishes.map((w) =>
-        w.id === id ? { ...w, ...patch, isSample: false } : w
+        w.id === id ? { ...w, ...patch, isSample: false, updatedAt: now } : w
       )
     );
   };
@@ -118,6 +119,7 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       createdAt: new Date().toISOString().slice(0, 10),
       ...pos,
       isSample: false,
+      updatedAt: Date.now(),
     };
     onChange([...wishes, created]);
     setSelectedId(created.id);

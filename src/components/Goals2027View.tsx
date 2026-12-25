@@ -78,9 +78,10 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
   const bothCount = goals.filter((g) => g.owner === 'Los dos').length;
 
   const updateGoal = (id: string, patch: Partial<GoalItem>) => {
+    const now = Date.now();
     onChange(
       goals.map((g) =>
-        g.id === id ? { ...g, ...patch, isSample: false } : g
+        g.id === id ? { ...g, ...patch, isSample: false, updatedAt: now } : g
       )
     );
   };
@@ -113,6 +114,7 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
       completed: false,
       order: maxOrder + 1,
       isSample: false,
+      updatedAt: Date.now(),
     };
 
     onChange([...goals, newGoal]);
@@ -161,9 +163,12 @@ export function Goals2027View({ goals, onChange }: Goals2027ViewProps) {
     const orderMap = new Map<string, number>();
     updated.forEach((item, idx) => orderMap.set(item.id, idx));
 
+    const now = Date.now();
     onChange(
       goals.map((g) =>
-        orderMap.has(g.id) ? { ...g, order: orderMap.get(g.id)! } : g
+        orderMap.has(g.id)
+          ? { ...g, order: orderMap.get(g.id)!, updatedAt: now }
+          : g
       )
     );
   };

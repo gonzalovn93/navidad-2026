@@ -89,9 +89,10 @@ export function Trips2027View({
   ).length;
 
   const updateTrip = (id: string, patch: Partial<TripItem>) => {
+    const now = Date.now();
     onTripsChange(
       trips.map((t) =>
-        t.id === id ? { ...t, ...patch, isSample: false } : t
+        t.id === id ? { ...t, ...patch, isSample: false, updatedAt: now } : t
       )
     );
   };
@@ -113,6 +114,7 @@ export function Trips2027View({
       status: statusFilter === 'all' ? newSlot.status : statusFilter,
       notes: initial.notes ?? '',
       isSample: false,
+      updatedAt: Date.now(),
     };
     onTripsChange([...trips, newTrip]);
     setNewSlot((prev) => ({
@@ -133,6 +135,7 @@ export function Trips2027View({
         isSpecial,
         label,
         isSample: false,
+        updatedAt: Date.now(),
       },
     });
   };

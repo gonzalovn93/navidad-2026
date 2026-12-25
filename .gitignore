@@ -4,5 +4,6 @@ dist-ssr
 *.local
 .local-plan-state.json
 .local-plan-state.json.tmp
+.local-plan-state.json.bak
 .DS_Store
 Thumbs.db

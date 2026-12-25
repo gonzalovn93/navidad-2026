@@ -421,15 +421,21 @@ export function GamesView({
   const handlePromoteQuestion = (initialPrompt: string) => {
     onQuestionsChange([
       ...triviaQuestions,
-      { id: newQuestionSlotId, prompt: initialPrompt, isSample: false },
+      {
+        id: newQuestionSlotId,
+        prompt: initialPrompt,
+        isSample: false,
+        updatedAt: Date.now(),
+      },
     ]);
     setNewQuestionSlotId(generateId('triv'));
   };
 
   const handleEditQuestion = (id: string, prompt: string) => {
+    const now = Date.now();
     onQuestionsChange(
       triviaQuestions.map((q) =>
-        q.id === id ? { ...q, prompt, isSample: false } : q
+        q.id === id ? { ...q, prompt, isSample: false, updatedAt: now } : q
       )
     );
   };

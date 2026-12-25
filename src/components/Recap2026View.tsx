@@ -46,16 +46,18 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
           ...recap.awards[key],
           [field]: value,
           isSample: false,
+          updatedAt: Date.now(),
         },
       },
     });
   };
 
   const updateMoment = (id: string, patch: Partial<RecapMoment>) => {
+    const now = Date.now();
     onChange({
       ...recap,
       moments: recap.moments.map((m) =>
-        m.id === id ? { ...m, ...patch, isSample: false } : m
+        m.id === id ? { ...m, ...patch, isSample: false, updatedAt: now } : m
       ),
     });
   };
@@ -68,6 +70,7 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
       note: initial.note ?? '',
       suggestedBy: newSlot.suggestedBy,
       isSample: false,
+      updatedAt: Date.now(),
     };
     onChange({
       ...recap,
@@ -90,11 +93,16 @@ export function Recap2026View({ recap, onChange }: Recap2026ViewProps) {
     field: 'grateful' | 'learned' | 'leaveBehind',
     value: string
   ) => {
+    const tsField = `${field}UpdatedAt` as
+      | 'gratefulUpdatedAt'
+      | 'learnedUpdatedAt'
+      | 'leaveBehindUpdatedAt';
     onChange({
       ...recap,
       reflections: {
         ...recap.reflections,
         [field]: value,
+        [tsField]: Date.now(),
         isSample: false,
       },
     });
