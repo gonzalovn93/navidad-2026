@@ -4504,3 +4504,73 @@ button:disabled {
     border-top: 1px solid #dfb15b;
   }
 }
+
+
+/* =========================================================
+   TWO-STEP WELCOME FLOW (NAMES FIRST -> ENVELOPE)
+   ========================================================= */
+.names-step-card {
+  width: 100%;
+  background-color: var(--cream-paper);
+  background-image: radial-gradient(rgba(22, 59, 50, 0.06) 1px, transparent 1px);
+  background-size: 22px 22px;
+  color: var(--ink-dark);
+  border-radius: 22px;
+  border: 2px solid var(--gold);
+  padding: 34px 28px 30px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.names-step-heading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(1.65rem, 4vw, 2.2rem);
+  color: var(--pine-deep);
+}
+
+.names-step-sub {
+  margin: 0 0 6px;
+  font-size: 0.96rem;
+  color: var(--ink-muted);
+}
+
+.names-step-inputs {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.names-step-inputs .input-paper {
+  text-align: center;
+  font-weight: 600;
+}
+
+.names-continue-btn {
+  min-width: 190px;
+}
+
+.btn-open-cta {
+  min-width: 170px;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 500px) {
+  .names-step-card {
+    padding: 26px 18px 24px;
+  }
+  .names-step-inputs {
+    grid-template-columns: 1fr;
+  }
+  .names-step-inputs .names-amp {
+    display: none;
+  }
+}

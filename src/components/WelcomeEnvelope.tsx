@@ -1,157 +1,225 @@
-import { useState } from 'react';
+import { FormEvent, useState } from 'react';
 import {
+  DEFAULT_COUPLE_NAMES,
   formatCoupleLabel,
   formatCoupleMonogram,
-  hasCustomCoupleNames,
 } from '../data/defaultData';
 
 interface WelcomeEnvelopeProps {
   coupleNames?: [string, string];
+  isReopening?: boolean;
   onCoupleNamesChange: (next: [string, string]) => void;
   onEnter: () => void;
 }
 
 export function WelcomeEnvelope({
   coupleNames,
+  isReopening = false,
   onCoupleNamesChange,
   onEnter,
 }: WelcomeEnvelopeProps) {
+  const isDefaultSamplePair =
+    !isReopening &&
+    coupleNames?.[0] === DEFAULT_COUPLE_NAMES[0] &&
+    coupleNames?.[1] === DEFAULT_COUPLE_NAMES[1];
+
+  const [step, setStep] = useState<'names' | 'envelope'>('names');
   const [unfolded, setUnfolded] = useState(false);
+  const [draft1, setDraft1] = useState(() =>
+    isDefaultSamplePair
+      ? ''
+      : coupleNames?.[0] && coupleNames[0] !== 'Persona 1'
+        ? coupleNames[0]
+        : ''
+  );
+  const [draft2, setDraft2] = useState(() =>
+    isDefaultSamplePair
+      ? ''
+      : coupleNames?.[1] && coupleNames[1] !== 'Persona 2'
+        ? coupleNames[1]
+        : ''
+  );
 
-  const isCustom = hasCustomCoupleNames(coupleNames);
-  const name1 =
-    coupleNames?.[0] && coupleNames[0] !== 'Persona 1' ? coupleNames[0] : '';
-  const name2 =
-    coupleNames?.[1] && coupleNames[1] !== 'Persona 2' ? coupleNames[1] : '';
+  const commitNamesAndShowEnvelope = (e: FormEvent) => {
+    e.preventDefault();
+    const clean1 = draft1.trim() || DEFAULT_COUPLE_NAMES[0];
+    const clean2 = draft2.trim() || DEFAULT_COUPLE_NAMES[1];
+    onCoupleNamesChange([clean1, clean2]);
+    setUnfolded(false);
+    setStep('envelope');
+  };
 
-  const coupleTitle = isCustom
-    ? `Para ${formatCoupleLabel(coupleNames)}`
-    : 'Cuaderno en Pareja';
+  const handleSkipDirect = () => {
+    const clean1 = draft1.trim() || coupleNames?.[0] || DEFAULT_COUPLE_NAMES[0];
+    const clean2 = draft2.trim() || coupleNames?.[1] || DEFAULT_COUPLE_NAMES[1];
+    onCoupleNamesChange([clean1, clean2]);
+    onEnter();
+  };
 
-  const handleOpen = () => {
+  const handleOpenSeal = () => {
     if (!unfolded) {
       setUnfolded(true);
     }
   };
+
+  const activeNames: [string, string] = [
+    draft1.trim() || coupleNames?.[0] || DEFAULT_COUPLE_NAMES[0],
+    draft2.trim() || coupleNames?.[1] || DEFAULT_COUPLE_NAMES[1],
+  ];
+  const recipientLine = `Para ${formatCoupleLabel(activeNames)}`;
 
   return (
     <div
       className="welcome-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Tarjeta de bienvenida Recap 2026 y Plan 2027"
+      aria-label="Bienvenida Recap 2026 y Plan 2027"
     >
       <div className={`envelope-shell ${unfolded ? 'is-unfolded' : ''}`}>
-        <div className="welcome-kicker">Cierre de año · En pareja</div>
-
-        <div
-          className={`wax-envelope ${unfolded ? 'is-open' : ''}`}
-          onClick={!unfolded ? handleOpen : undefined}
-          role={!unfolded ? 'button' : undefined}
-          tabIndex={!unfolded ? 0 : undefined}
-          aria-label={!unfolded ? 'Abrir sobre de bienvenida' : undefined}
-          onKeyDown={(e) => {
-            if (!unfolded && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              handleOpen();
-            }
-          }}
-        >
-          <div className="envelope-back" aria-hidden="true" />
-          <div className="envelope-flap" aria-hidden="true" />
-
-          <div className="envelope-letter">
-            <div className="letter-inner">
-              <div className="letter-ornament">✦</div>
-              <p className="letter-to">{coupleTitle}</p>
-              <h1 className="letter-heading">Recap 2026 · Plan 2027</h1>
-              <p className="letter-body">
-                Un espacio para guardar lo mejor del 2026 y diseñar juntos
-                sus metas, viajes, deseos y planes del 2027.
+        {step === 'names' ? (
+          <>
+            <form
+              className="names-step-card"
+              onSubmit={commitNamesAndShowEnvelope}
+              data-testid="welcome-names-step"
+            >
+              <h1 className="names-step-heading">Recap 2026 · Plan 2027</h1>
+              <p className="names-step-sub">
+                Escriban sus nombres para preparar su sobre
               </p>
 
-              <div
-                className="envelope-names-box"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <span className="envelope-names-label">
-                  ✨ Personalicen sus nombres
+              <div className="names-step-inputs">
+                <input
+                  type="text"
+                  className="input-paper"
+                  placeholder="Tu nombre"
+                  aria-label="Nombre de la persona 1"
+                  autoFocus
+                  value={draft1}
+                  onChange={(e) => setDraft1(e.target.value)}
+                  data-testid="welcome-name-1"
+                />
+                <span className="names-amp" aria-hidden="true">
+                  &amp;
                 </span>
-                <div className="envelope-names-inputs">
-                  <input
-                    type="text"
-                    className="input-paper input-compact"
-                    placeholder="Nombre 1 (ej. Nico)"
-                    aria-label="Nombre de la persona 1"
-                    value={name1}
-                    onChange={(e) =>
-                      onCoupleNamesChange([
-                        e.target.value || 'Persona 1',
-                        coupleNames?.[1] || 'Persona 2',
-                      ])
-                    }
-                  />
-                  <span className="names-amp">&amp;</span>
-                  <input
-                    type="text"
-                    className="input-paper input-compact"
-                    placeholder="Nombre 2 (ej. Sofi)"
-                    aria-label="Nombre de la persona 2"
-                    value={name2}
-                    onChange={(e) =>
-                      onCoupleNamesChange([
-                        coupleNames?.[0] || 'Persona 1',
-                        e.target.value || 'Persona 2',
-                      ])
-                    }
-                  />
+                <input
+                  type="text"
+                  className="input-paper"
+                  placeholder="Nombre de tu pareja"
+                  aria-label="Nombre de la persona 2"
+                  value={draft2}
+                  onChange={(e) => setDraft2(e.target.value)}
+                  data-testid="welcome-name-2"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="btn-gold btn-lg names-continue-btn"
+                data-testid="welcome-names-continue"
+              >
+                Continuar
+              </button>
+            </form>
+
+            <div className="welcome-footer-skip">
+              <button
+                type="button"
+                className="btn-link-cream"
+                onClick={handleSkipDirect}
+              >
+                {isReopening ? 'Volver al cuaderno →' : 'Entrar directo →'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div
+              className={`wax-envelope ${unfolded ? 'is-open' : ''}`}
+              onClick={!unfolded ? handleOpenSeal : undefined}
+              role={!unfolded ? 'button' : undefined}
+              tabIndex={!unfolded ? 0 : undefined}
+              aria-label={!unfolded ? 'Abrir sobre' : undefined}
+              onKeyDown={(e) => {
+                if (!unfolded && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  handleOpenSeal();
+                }
+              }}
+              data-testid="welcome-wax-envelope"
+            >
+              <div className="envelope-back" aria-hidden="true" />
+              <div className="envelope-flap" aria-hidden="true" />
+
+              <div className="envelope-letter">
+                <div className="letter-inner">
+                  <p className="letter-to">{recipientLine}</p>
+                  <h1 className="letter-heading">Recap 2026 · Plan 2027</h1>
+                  <p className="letter-body">
+                    Un espacio para guardar lo mejor del 2026 y diseñar juntos
+                    sus metas, viajes, deseos y planes del 2027.
+                  </p>
+                  <p className="letter-note">
+                    Guardado privado en tu navegador · Descargable en láminas y PDF.
+                  </p>
+                  <div className="letter-actions">
+                    <button
+                      type="button"
+                      className="btn-gold btn-lg btn-open-cta"
+                      onClick={onEnter}
+                      data-testid="welcome-open-cta"
+                    >
+                      ABRIR
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <p className="letter-note">
-                Guardado privado en tu navegador · Exportable a Notion y Markdown.
-              </p>
-              <div className="letter-actions">
+              <div className="envelope-front" aria-hidden={unfolded}>
+                <div className="envelope-front-label">
+                  <h2>{recipientLine}</h2>
+                  <p>Toca el sello para abrir</p>
+                </div>
                 <button
                   type="button"
-                  className="btn-gold btn-lg"
-                  onClick={onEnter}
+                  className="wax-seal"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenSeal();
+                  }}
+                  aria-label="Abrir sello"
+                  data-testid="welcome-wax-seal"
                 >
-                  Comenzar
+                  <span className="wax-seal-monogram">
+                    {formatCoupleMonogram(activeNames)}
+                  </span>
+                  <span className="wax-seal-sub">ABRIR</span>
                 </button>
               </div>
             </div>
-          </div>
 
-          <div className="envelope-front" aria-hidden={unfolded}>
-            <div className="envelope-front-label">
-              <span className="envelope-badge">2026 → 2027</span>
-              <h2>{coupleTitle}</h2>
-              <p>Toca el sello de lacre para abrir</p>
+            <div className="welcome-footer-skip">
+              <button
+                type="button"
+                className="btn-link-cream"
+                onClick={() => {
+                  setUnfolded(false);
+                  setStep('names');
+                }}
+              >
+                ← Cambiar nombres
+              </button>
+              {!unfolded && (
+                <button
+                  type="button"
+                  className="btn-link-cream"
+                  onClick={onEnter}
+                >
+                  Entrar directo →
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              className="wax-seal"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleOpen();
-              }}
-              aria-label="Abrir sello de lacre"
-            >
-              <span className="wax-seal-monogram">
-                {formatCoupleMonogram(coupleNames)}
-              </span>
-              <span className="wax-seal-sub">Abrir</span>
-            </button>
-          </div>
-        </div>
-
-        {!unfolded && (
-          <div className="welcome-footer-skip">
-            <button type="button" className="btn-link-cream" onClick={onEnter}>
-              Entrar directo →
-            </button>
-          </div>
+          </>
         )}
       </div>
     </div>

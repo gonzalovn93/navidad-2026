@@ -79,6 +79,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('recap');
   const [viewMode, setViewMode] = useState<ViewMode>('read');
   const [exportOpen, setExportOpen] = useState(false);
+  const [reopeningEnvelope, setReopeningEnvelope] = useState(false);
   const [hideBudgetInPrint, setHideBudgetInPrint] = useState(true);
   const [ambienteOpen, setAmbienteOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
@@ -338,16 +339,18 @@ export default function App() {
         aria-hidden="true"
       />
 
-      {/* Festive wax-sealed welcome card */}
+      {/* Two-step welcome flow: couple names first, then personalized wax-sealed envelope */}
       {!state.envelopeOpened && (
         <WelcomeEnvelope
           coupleNames={state.coupleNames}
+          isReopening={reopeningEnvelope}
           onCoupleNamesChange={(nextNames) =>
             updateState((prev) => ({ ...prev, coupleNames: nextNames }))
           }
-          onEnter={() =>
-            updateState((prev) => ({ ...prev, envelopeOpened: true }), false)
-          }
+          onEnter={() => {
+            setReopeningEnvelope(false);
+            updateState((prev) => ({ ...prev, envelopeOpened: true }), false);
+          }}
         />
       )}
 
@@ -358,10 +361,11 @@ export default function App() {
             <button
               type="button"
               className="brand-seal-btn"
-              onClick={() =>
-                updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
-              }
-              title="Ver tarjeta de bienvenida / nombres"
+              onClick={() => {
+                setReopeningEnvelope(true);
+                updateState((prev) => ({ ...prev, envelopeOpened: false }), false);
+              }}
+              title="Ver sobre de bienvenida o cambiar nombres"
               aria-label="Abrir tarjeta de bienvenida"
             >
               🎄
@@ -371,12 +375,13 @@ export default function App() {
               <button
                 type="button"
                 className="brand-sub-btn"
-                onClick={() =>
+                onClick={() => {
+                  setReopeningEnvelope(true);
                   updateState(
                     (prev) => ({ ...prev, envelopeOpened: false }),
                     false
-                  )
-                }
+                  );
+                }}
                 title="Personalizar nombres de la pareja"
               >
                 <span>{coupleDisplayLabel}</span>
@@ -672,9 +677,10 @@ export default function App() {
             <button
               type="button"
               className="btn-link-cream"
-              onClick={() =>
-                updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
-              }
+              onClick={() => {
+                setReopeningEnvelope(true);
+                updateState((prev) => ({ ...prev, envelopeOpened: false }), false);
+              }}
             >
               Cambiar nombres
             </button>
