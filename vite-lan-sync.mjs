@@ -266,6 +266,7 @@ function mergeServerStatesCRDT(serverState, incomingState, tombstones, isFullRep
       incUpdatedMs >= srvUpdatedMs
         ? incomingState.updatedAt
         : serverState.updatedAt,
+    coupleNames: incomingState.coupleNames || serverState.coupleNames,
     recap: {
       awards: mergedAwards,
       moments: mergeListServerCRDT(

@@ -1,9 +1,19 @@
-import { useState } from 'react';
-import { generateId, PEOPLE, WISH_CATEGORIES } from '../data/defaultData';
+import { useEffect, useState } from 'react';
+import {
+  displayPerson,
+  formatCoupleLabel,
+  generateId,
+  hasCustomCoupleNames,
+  PEOPLE,
+  WISH_CATEGORIES,
+} from '../data/defaultData';
 import { Person, WishCategory, WishStar } from '../types/plan';
+import { AutoTextarea } from './AutoTextarea';
 
 interface WishesJarViewProps {
   wishes: WishStar[];
+  coupleNames?: [string, string];
+  isEditMode: boolean;
   onChange: (next: WishStar[]) => void;
 }
 
@@ -85,7 +95,12 @@ function drawCanvasStar(
   ctx.closePath();
 }
 
-export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
+export function WishesJarView({
+  wishes,
+  coupleNames,
+  isEditMode,
+  onChange,
+}: WishesJarViewProps) {
   const [newSlot, setNewSlot] = useState<WishSlot>(() => ({
     id: generateId('wish'),
     author: 'Los dos',
@@ -96,6 +111,13 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
   );
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
+  const [editingWishId, setEditingWishId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isEditMode) {
+      setEditingWishId(null);
+    }
+  }, [isEditMode]);
 
   const selectedWish =
     wishes.find((w) => w.id === selectedId) ?? wishes[0] ?? null;
@@ -131,11 +153,34 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
     window.setTimeout(() => setJustAddedId(null), 900);
   };
 
+  const handleQuickAddWish = () => {
+    const id = generateId('wish');
+    const pos = pickStarPosition(wishes.length);
+    const created: WishStar = {
+      id,
+      text: '',
+      author: 'Los dos',
+      category: 'Amor',
+      createdAt: new Date().toISOString().slice(0, 10),
+      ...pos,
+      isSample: false,
+      updatedAt: Date.now(),
+    };
+    onChange([...wishes, created]);
+    setSelectedId(id);
+    setJustAddedId(id);
+    setEditingWishId(id);
+    window.setTimeout(() => setJustAddedId(null), 900);
+  };
+
   const deleteWish = (id: string) => {
     const next = wishes.filter((w) => w.id !== id);
     onChange(next);
     if (selectedId === id) {
       setSelectedId(next[0]?.id ?? null);
+    }
+    if (editingWishId === id) {
+      setEditingWishId(null);
     }
   };
 
@@ -192,18 +237,26 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(56, 56, width - 112, height - 112);
 
+      const coupleSubtitle = hasCustomCoupleNames(coupleNames)
+        ? formatCoupleLabel(coupleNames)
+        : 'Nuestro Plan 2027';
+
       ctx.textAlign = 'center';
       ctx.fillStyle = '#DFB15B';
-      ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText('✦  NAVIDAD 2026  ·  GONZA & ANITA  ✦', width / 2, 122);
+      ctx.font = '600 24px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(
+        `✦  RECAP 2026 · PLAN 2027  ·  ${coupleSubtitle.toUpperCase()}  ✦`,
+        width / 2,
+        122
+      );
 
       ctx.fillStyle = '#FDF7EC';
-      ctx.font = 'bold 56px Georgia, "Palatino Linotype", serif';
+      ctx.font = 'bold 56px "Fraunces", Georgia, serif';
       ctx.fillText('Cápsula de Deseos 2027', width / 2, 194);
 
       ctx.fillStyle = '#E8CF96';
-      ctx.font = 'italic 30px Georgia, "Palatino Linotype", serif';
-      ctx.fillText('Gonza & Anita', width / 2, 240);
+      ctx.font = 'italic 30px "Fraunces", Georgia, serif';
+      ctx.fillText(coupleSubtitle, width / 2, 240);
 
       const jarCx = width / 2;
       const jarTop = 290;
@@ -272,7 +325,7 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#163B32';
-      ctx.font = 'bold 28px Georgia, "Palatino Linotype", serif';
+      ctx.font = 'bold 28px "Fraunces", Georgia, serif';
       ctx.fillText(
         `Nuestras estrellas guardadas (${wishes.length})`,
         cardX + 46,
@@ -306,7 +359,7 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
           ctx.fill();
 
           ctx.fillStyle = '#142F27';
-          ctx.font = '500 22px "Segoe UI", system-ui, sans-serif';
+          ctx.font = '500 22px "Plus Jakarta Sans", "Segoe UI", sans-serif';
           const wrapped = wrapCanvasText(
             ctx,
             `“${w.text}”`,
@@ -317,9 +370,9 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
           });
 
           ctx.fillStyle = '#8F3030';
-          ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
+          ctx.font = '600 17px "Plus Jakarta Sans", "Segoe UI", sans-serif';
           ctx.fillText(
-            `${w.author}  ·  ${w.category}`,
+            `${displayPerson(w.author, coupleNames)}  ·  ${w.category}`,
             cardX + 84,
             cursorY + wrapped.length * 28 + 2
           );
@@ -339,13 +392,13 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#E8CF96';
-      ctx.font = 'italic 22px Georgia, "Palatino Linotype", serif';
-      ctx.fillText('Navidad 2026 · Gonza & Anita', width / 2, height - 76);
+      ctx.font = 'italic 22px "Fraunces", Georgia, serif';
+      ctx.fillText(`Recap 2026 · Plan 2027 · ${coupleSubtitle}`, width / 2, height - 76);
 
       const triggerDownload = (url: string, revoke: boolean) => {
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'postal-deseos-2027-gonza-anita.png';
+        a.download = 'postal-deseos-2027.png';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -378,8 +431,9 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
         <span className="section-pill">Etapa 4 · Deseos 2027</span>
         <h2>Cápsula de Deseos 2027</h2>
         <p>
-          Escribe directo cualquier deseo — cae automáticamente como estrella en
-          el frasco y se sincroniza en vivo.
+          {isEditMode
+            ? 'Cada deseo nuevo cae como estrella al frasco al instante.'
+            : 'Toca cualquier estrella del frasco para leerla o guarda la postal en imagen.'}
         </p>
       </header>
 
@@ -546,8 +600,8 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                       animationDelay: `${(idx % 5) * 0.45}s`,
                     }}
                     onClick={() => setSelectedId(star.id)}
-                    aria-label={`Abrir deseo de ${star.author}: ${star.text}`}
-                    title={`${star.author} · ${star.category}`}
+                    aria-label={`Abrir deseo de ${displayPerson(star.author, coupleNames)}: ${star.text}`}
+                    title={`${displayPerson(star.author, coupleNames)} · ${star.category}`}
                   >
                     <svg
                       viewBox="0 0 48 48"
@@ -583,48 +637,69 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                       .toLowerCase()
                       .replace(' ', '-')}`}
                   >
-                    {selectedWish.author}
+                    {displayPerson(selectedWish.author, coupleNames)}
                   </span>
                   <span className="wish-cat-pill">✦ {selectedWish.category}</span>
                   {selectedWish.isSample && (
                     <span className="sample-tag">Ejemplo</span>
                   )}
                 </div>
-                <blockquote className="wish-reveal-quote">
-                  “{selectedWish.text}”
+                <blockquote className="wish-reveal-quote pretty-copy">
+                  “{selectedWish.text.trim() || 'Escribe tu deseo...'}”
                 </blockquote>
                 <div className="wish-reveal-footer">
                   <span className="wish-date">Cápsula 2027</span>
-                  <button
-                    type="button"
-                    className="btn-icon-soft btn-danger-soft"
-                    onClick={() => deleteWish(selectedWish.id)}
-                    title="Quitar este deseo"
-                    aria-label="Eliminar deseo seleccionado"
-                  >
-                    🗑️ Quitar
-                  </button>
+                  {isEditMode ? (
+                    <button
+                      type="button"
+                      className="btn-icon-soft btn-danger-soft"
+                      onClick={() => deleteWish(selectedWish.id)}
+                      title="Quitar este deseo"
+                      aria-label="Eliminar deseo seleccionado"
+                    >
+                      🗑️ Quitar
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-quick-edit"
+                      onClick={() => setEditingWishId(selectedWish.id)}
+                      aria-label="Editar deseo seleccionado"
+                    >
+                      ✏️ Editar
+                    </button>
+                  )}
                 </div>
               </>
             ) : (
               <p className="wish-empty-reveal">
-                Sin estrellas aún. Empieza a escribir un deseo al lado.
+                Sin estrellas aún. Agrega un deseo al lado.
               </p>
             )}
           </div>
         </section>
 
-        {/* Right: Live Auto-Save Wishes List + Stable-Key New Star Slot */}
+        {/* Right: Wishes List */}
         <div className="wishes-side-col">
           <section className="notebook-card">
             <div className="card-header-row">
               <div>
                 <h3>✨ Nuestras estrellas ({wishes.length})</h3>
                 <p className="card-subtitle">
-                  Edita cualquier deseo o escribe uno nuevo abajo — se guarda al
-                  escribir.
+                  {isEditMode
+                    ? 'Escribe un deseo nuevo abajo para sumarlo al frasco.'
+                    : 'Todos nuestros deseos guardados en la cápsula del 2027.'}
                 </p>
               </div>
+              {!isEditMode && (
+                <button
+                  type="button"
+                  className="btn-ghost-dark btn-sm"
+                  onClick={handleQuickAddWish}
+                >
+                  + Nuevo deseo
+                </button>
+              )}
             </div>
 
             <ul className="wish-live-list">
@@ -634,17 +709,78 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                   id: w.id,
                   wish: w,
                 })),
-                {
-                  isNew: true as const,
-                  id: newSlot.id,
-                  slot: newSlot,
-                },
+                ...(isEditMode
+                  ? [
+                      {
+                        isNew: true as const,
+                        id: newSlot.id,
+                        slot: newSlot,
+                      },
+                    ]
+                  : []),
               ].map((row) => {
                 const isNew = row.isNew;
                 const wish = isNew ? null : row.wish;
                 const authorVal = isNew ? row.slot.author : row.wish.author;
                 const catVal = isNew ? row.slot.category : row.wish.category;
                 const isSelected = !isNew && selectedWish?.id === row.id;
+                const isCardEditing =
+                  isEditMode || Boolean(wish && editingWishId === wish.id);
+
+                if (!isCardEditing && wish) {
+                  return (
+                    <li key={wish.id}>
+                      <div
+                        className={`wish-read-card ${
+                          isSelected ? 'is-selected' : ''
+                        }`}
+                        onClick={() => setSelectedId(wish.id)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedId(wish.id);
+                          }
+                        }}
+                      >
+                        <p className="wish-read-quote pretty-copy">
+                          “{wish.text.trim() || 'Deseo sin texto'}”
+                        </p>
+                        <div className="wish-read-footer">
+                          <div className="inline-btn-group">
+                            <span
+                              className={`person-pill person-${wish.author
+                                .toLowerCase()
+                                .replace(' ', '-')}`}
+                            >
+                              {displayPerson(wish.author, coupleNames)}
+                            </span>
+                            <span className="wish-cat-pill">
+                              ✦ {wish.category}
+                            </span>
+                            {wish.isSample && (
+                              <span className="sample-tag">Ejemplo</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-quick-edit"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedId(wish.id);
+                              setEditingWishId(wish.id);
+                            }}
+                            aria-label={`Editar deseo: ${wish.text}`}
+                            title="Editar deseo"
+                          >
+                            ✏️
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                }
 
                 return (
                   <li
@@ -656,9 +792,9 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                       if (!isNew) setSelectedId(row.id);
                     }}
                   >
-                    <textarea
+                    <AutoTextarea
                       rows={2}
-                      className="textarea-paper textarea-compact"
+                      autoFocus={!isNew && !wish?.text}
                       aria-label={
                         isNew ? 'Nuevo deseo 2027' : `Deseo de ${authorVal}`
                       }
@@ -684,7 +820,9 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                         className={`select-pill-sm person-${authorVal
                           .toLowerCase()
                           .replace(' ', '-')}`}
-                        aria-label={isNew ? 'Autor del nuevo deseo' : 'Autor del deseo'}
+                        aria-label={
+                          isNew ? 'Autor del nuevo deseo' : 'Autor del deseo'
+                        }
                         value={authorVal}
                         onChange={(e) => {
                           const nextAuthor = e.target.value as Person;
@@ -700,14 +838,18 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                       >
                         {PEOPLE.map((p) => (
                           <option key={p} value={p}>
-                            {p}
+                            {displayPerson(p, coupleNames)}
                           </option>
                         ))}
                       </select>
 
                       <select
                         className="select-pill-sm quarter-pill"
-                        aria-label={isNew ? 'Categoría del nuevo deseo' : 'Categoría del deseo'}
+                        aria-label={
+                          isNew
+                            ? 'Categoría del nuevo deseo'
+                            : 'Categoría del deseo'
+                        }
                         value={catVal}
                         onChange={(e) => {
                           const nextCat = e.target.value as WishCategory;
@@ -729,17 +871,31 @@ export function WishesJarView({ wishes, onChange }: WishesJarViewProps) {
                       </select>
 
                       {!isNew && wish && (
-                        <button
-                          type="button"
-                          className="btn-icon-soft btn-danger-soft"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteWish(wish.id);
-                          }}
-                          aria-label={`Eliminar deseo: ${wish.text}`}
-                        >
-                          🗑️
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn-icon-soft btn-danger-soft"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteWish(wish.id);
+                            }}
+                            aria-label={`Eliminar deseo: ${wish.text}`}
+                          >
+                            🗑️
+                          </button>
+                          {!isEditMode && (
+                            <button
+                              type="button"
+                              className="btn-done-inline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingWishId(null);
+                              }}
+                            >
+                              ✓ Listo
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </li>

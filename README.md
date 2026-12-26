@@ -1,23 +1,23 @@
-# Navidad 2026 · Plan 2027 (Gonza & Anita)
+# Recap 2026 · Plan 2027
 
-Cuaderno interactivo de cierre de año y planificación para el 2027.
+Cuaderno interactivo en pareja para cerrar el 2026 y planificar metas, viajes, deseos y planes del 2027.
 
-## Modo 1: GitHub Pages (una pantalla o cualquier dispositivo)
+## Versión web (plantilla abierta para cualquier pareja)
 
-La app se publica automáticamente en GitHub Pages en cada push a `main` mediante `.github/workflows/deploy.yml`:
-- URL: `https://gonzalovn93.github.io/navidad-2026/`
-- Guardado automático en `localStorage` + exportación a Notion/GitHub (`.md` y `.json`).
+Publicada automáticamente en GitHub Pages en cada push a `main`:
+- URL: `https://gonzalovn93.github.io/plan-2027/`
+- Todo se guarda localmente en el navegador de cada pareja (`localStorage`), con exportación directa a Notion / Markdown (`.md`) y respaldo completo en `.json`.
 
-## Modo 2: Sincronización en vivo por Wi-Fi local (dos dispositivos a la vez)
+## Sincronización en vivo por Wi-Fi local (dos dispositivos en casa)
 
-Para editar juntos desde la Surface Pro y el celular en el mismo Wi-Fi del depa (sin cuentas en la nube):
+Para editar juntos en tiempo real desde laptop y celular en la misma red Wi-Fi sin cuentas en la nube:
 
 ```bash
 npm install
 npm run dev:wifi
 ```
 
-En la barra superior aparecerá el botón **📶 Wi-Fi** con el link local (`http://192.168.x.x:5173`) para abrir en el segundo dispositivo. Todos los cambios (metas, viajes, deseos y Trivia privada) se sincronizan en tiempo real y se guardan en `.local-plan-state.json` (ignorado por Git).
+En la barra superior aparece el indicador **Wi-Fi** con el link local (`http://192.168.x.x:5173`) para abrir en el segundo dispositivo. Los cambios se sincronizan en vivo y se guardan en `.local-plan-state.json` (ignorado por Git). Para previsualizar la plantilla limpia localmente sin tocar `.local-plan-state.json`, abre `http://localhost:5173/?template=1`.
 
 ## Build estático
 

@@ -8,6 +8,7 @@ import {
 export type SharedPlanData = Pick<
   PlanState,
   | 'updatedAt'
+  | 'coupleNames'
   | 'recap'
   | 'goals'
   | 'trips'
@@ -21,6 +22,7 @@ export type SharedPlanData = Pick<
 export function extractSharedPlan(state: PlanState): SharedPlanData {
   return {
     updatedAt: state.updatedAt,
+    coupleNames: state.coupleNames,
     recap: state.recap,
     goals: state.goals,
     trips: state.trips,
@@ -39,6 +41,7 @@ export function mergeSharedPlan(
   return {
     ...local,
     updatedAt: remote.updatedAt ?? local.updatedAt,
+    coupleNames: remote.coupleNames ?? local.coupleNames,
     recap: remote.recap ?? local.recap,
     goals: remote.goals ?? local.goals,
     trips: remote.trips ?? local.trips,
@@ -227,6 +230,7 @@ export function mergeStatesCRDT(
 
   return {
     updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
+    coupleNames: remote.coupleNames ?? local.coupleNames,
     recap: {
       awards: mergedAwards,
       moments: mergeListCRDT(

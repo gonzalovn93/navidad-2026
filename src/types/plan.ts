@@ -170,6 +170,7 @@ export interface PlanState {
   schemaVersion: number;
   updatedAt: string;
   envelopeOpened: boolean;
+  coupleNames?: [string, string];
   recap: Recap2026State;
   goals: GoalItem[];
   trips: TripItem[];

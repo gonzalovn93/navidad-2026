@@ -3,10 +3,14 @@ import {
   AWARD_META,
   createDefaultMonthAnchors,
   createDefaultPlanState,
+  DEFAULT_COUPLE_NAMES,
   DEFAULT_RULETA_DECKS,
+  displayPerson,
+  formatCoupleLabel,
   formatMonthsList,
   GOAL_CATEGORIES,
   GOAL_PRIORITY_META,
+  hasCustomCoupleNames,
   MONTHS_FULL,
   MONTHS_SHORT,
   TRIP_STATUS_META,
@@ -14,20 +18,25 @@ import {
 import { AwardKey, MonthIndex, PlanState } from '../types/plan';
 
 function escapeTableCell(value: string): string {
-  return (value || '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+  return (value || '-').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
 
 export function generatePlanMarkdown(state: PlanState): string {
   const lines: string[] = [];
+  const coupleTitle = hasCustomCoupleNames(state.coupleNames)
+    ? formatCoupleLabel(state.coupleNames)
+    : 'Nuestro Plan';
+  const p1 = displayPerson('Gonza', state.coupleNames);
+  const p2 = displayPerson('Anita', state.coupleNames);
 
   lines.push('---');
-  lines.push('title: "Navidad 2026 · Plan 2027 (Gonza & Anita)"');
-  lines.push('date: 2026-12-24');
-  lines.push('authors: [Gonza, Anita]');
+  lines.push(`title: "Recap 2026 · Plan 2027 (${coupleTitle})"`);
+  lines.push('date: 2026-12-25');
+  lines.push(`authors: [${p1}, ${p2}]`);
   lines.push('year: 2027');
   lines.push('---');
   lines.push('');
-  lines.push('# Navidad 2026 · Plan 2027 (Gonza & Anita)');
+  lines.push(`# Recap 2026 · Plan 2027 (${coupleTitle})`);
   lines.push('');
 
   // 1. Recap 2026
@@ -38,7 +47,7 @@ export function generatePlanMarkdown(state: PlanState): string {
     const meta = AWARD_META[key];
     const award = state.recap.awards[key];
     const title = award.title.trim() || '_Por completar_';
-    const detail = award.detail.trim() ? ` — ${award.detail.trim()}` : '';
+    const detail = award.detail.trim() ? `. ${award.detail.trim()}` : '';
     lines.push(`- **${meta.emoji} ${meta.label}:** ${title}${detail}`);
   });
   lines.push('');
@@ -49,15 +58,16 @@ export function generatePlanMarkdown(state: PlanState): string {
     lines.push('- _Sin momentos registrados._');
   } else {
     sortedMoments.forEach((moment) => {
-      const note = moment.note.trim() ? ` — ${moment.note.trim()}` : '';
+      const note = moment.note.trim() ? `: ${moment.note.trim()}` : '';
+      const who = displayPerson(moment.suggestedBy, state.coupleNames);
       lines.push(
-        `- **${MONTHS_SHORT[moment.month]} 2026 · ${moment.title.trim()}** _(${moment.suggestedBy})_${note}`
+        `- **${MONTHS_SHORT[moment.month]} 2026 · ${moment.title.trim()}** _(${who})_${note}`
       );
     });
   }
   lines.push('');
 
-  lines.push('### 🕯️ Reflexión de Navidad');
+  lines.push('### 🕯️ Reflexión de Cierre de Año');
   lines.push('');
   lines.push('**Lo que más agradecemos del 2026**');
   lines.push(state.recap.reflections.grateful.trim() || '_Por completar_');
@@ -90,8 +100,9 @@ export function generatePlanMarkdown(state: PlanState): string {
       catGoals.forEach((goal) => {
         const check = goal.completed ? 'x' : ' ';
         const prio = GOAL_PRIORITY_META[goal.priority].label;
+        const who = displayPerson(goal.owner, state.coupleNames);
         lines.push(
-          `- [${check}] **${goal.title.trim()}** · \`${goal.owner}\` · ${prio} · \`${goal.quarter}\``
+          `- [${check}] **${goal.title.trim()}** · \`${who}\` · ${prio} · \`${goal.quarter}\``
         );
         if (goal.firstStep.trim()) {
           lines.push(`  - _Primer paso:_ ${goal.firstStep.trim()}`);
@@ -132,7 +143,7 @@ export function generatePlanMarkdown(state: PlanState): string {
   lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
 
   if (state.trips.length === 0) {
-    lines.push('| _Sin viajes registrados_ | — | — | 0 | — | $0 USD | — | — |');
+    lines.push('| _Sin viajes registrados_ | - | - | 0 | - | $0 USD | - | - |');
   } else {
     const sortedTrips = [...state.trips].sort((a, b) => {
       const am = a.months.length ? Math.min(...a.months) : 99;
@@ -144,7 +155,10 @@ export function generatePlanMarkdown(state: PlanState): string {
       const monthLabel = trip.dateRange?.trim()
         ? `${formatMonthsList(trip.months)} (${trip.dateRange.trim()})`
         : formatMonthsList(trip.months);
-      const travelersLabel = trip.travelers || 'Los dos';
+      const travelersLabel = displayPerson(
+        trip.travelers || 'Los dos',
+        state.coupleNames
+      );
       const statusLabel = TRIP_STATUS_META[trip.status].label;
       const budget =
         Number(trip.budgetUsd) > 0
@@ -164,12 +178,13 @@ export function generatePlanMarkdown(state: PlanState): string {
     lines.push('- _Sin deseos registrados._');
   } else {
     state.wishes.forEach((wish) => {
-      lines.push(`- ⭐ "${wish.text.trim()}" — **${wish.author}** _(${wish.category})_`);
+      const who = displayPerson(wish.author, state.coupleNames);
+      lines.push(`- ⭐ "${wish.text.trim()}" · **${who}** _(${wish.category})_`);
     });
   }
   lines.push('');
   lines.push('---');
-  lines.push('_Navidad 2026 · Gonza & Anita_');
+  lines.push(`_Recap 2026 · Plan 2027 (${coupleTitle})_`);
 
   return lines.join('\n');
 }
@@ -221,11 +236,20 @@ export function parseBackupJson(rawText: string): PlanState {
     });
   }
 
+  const coupleNames: [string, string] =
+    Array.isArray(candidate.coupleNames) &&
+    candidate.coupleNames.length >= 2 &&
+    typeof candidate.coupleNames[0] === 'string' &&
+    typeof candidate.coupleNames[1] === 'string'
+      ? [candidate.coupleNames[0], candidate.coupleNames[1]]
+      : [...DEFAULT_COUPLE_NAMES];
+
   return {
     schemaVersion: 1,
     updatedAt: new Date().toISOString(),
     envelopeOpened:
       typeof candidate.envelopeOpened === 'boolean' ? candidate.envelopeOpened : true,
+    coupleNames,
     recap: {
       awards: {
         bestTrip: candidate.recap?.awards?.bestTrip ?? fallback.recap.awards.bestTrip,

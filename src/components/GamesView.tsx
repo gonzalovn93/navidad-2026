@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_RULETA_DECKS, generateId } from '../data/defaultData';
+import {
+  DEFAULT_RULETA_DECKS,
+  displayPerson,
+  formatCoupleMonogram,
+  generateId,
+} from '../data/defaultData';
 import { holidayAudio } from '../engine/holidayAudio';
 import {
   RuletaDeck,
@@ -9,11 +14,14 @@ import {
   TriviaQuestion,
   TriviaSessionState,
 } from '../types/plan';
+import { AutoTextarea } from './AutoTextarea';
 
 interface GamesViewProps {
   ruletaDecks: Record<RuletaDeckKey, RuletaDeck>;
   triviaQuestions: TriviaQuestion[];
   triviaSession: TriviaSessionState;
+  coupleNames?: [string, string];
+  isEditMode: boolean;
   onDecksChange: (next: Record<RuletaDeckKey, RuletaDeck>) => void;
   onQuestionsChange: (next: TriviaQuestion[]) => void;
   onTriviaSessionChange: (next: TriviaSessionState) => void;
@@ -48,11 +56,24 @@ export function GamesView({
   ruletaDecks,
   triviaQuestions,
   triviaSession,
+  coupleNames,
+  isEditMode,
   onDecksChange,
   onQuestionsChange,
   onTriviaSessionChange,
 }: GamesViewProps) {
   const [subTab, setSubTab] = useState<'ruleta' | 'trivia'>('ruleta');
+  const [editingDeck, setEditingDeck] = useState(false);
+
+  const p1Name = displayPerson('Gonza', coupleNames);
+  const p2Name = displayPerson('Anita', coupleNames);
+  const hubMonogram = formatCoupleMonogram(coupleNames).replace(/\s+/g, '');
+
+  useEffect(() => {
+    if (isEditMode) {
+      setEditingDeck(false);
+    }
+  }, [isEditMode]);
 
   // --- Ruleta State ---
   const [activeDeckKey, setActiveDeckKey] = useState<RuletaDeckKey>('pelicula');
@@ -123,7 +144,10 @@ export function GamesView({
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = colors.text;
-      ctx.font = n > 9 ? '600 10.5px "Segoe UI", sans-serif' : '600 11.5px "Segoe UI", sans-serif';
+      ctx.font =
+        n > 9
+          ? '600 10.5px "Plus Jakarta Sans", "Segoe UI", sans-serif'
+          : '600 11.5px "Plus Jakarta Sans", "Segoe UI", sans-serif';
       const maxLabelWidth = radius - 46;
       let label = items[i] || 'Opción';
       if (ctx.measureText(label).width > maxLabelWidth) {
@@ -157,10 +181,10 @@ export function GamesView({
     ctx.stroke();
 
     ctx.fillStyle = '#122C25';
-    ctx.font = 'bold 14px Georgia, serif';
+    ctx.font = 'bold 13px "Fraunces", Georgia, serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('G&A', cx, cy + 0.5);
+    ctx.fillText(hubMonogram, cx, cy + 0.5);
 
     // Top pointer with subtle peg-hit deflection
     ctx.save();
@@ -183,7 +207,7 @@ export function GamesView({
     if (subTab === 'ruleta') {
       drawWheel(activeDeck.items, angleRef.current, pointerKickRef.current);
     }
-  }, [activeDeck.items, subTab]);
+  }, [activeDeck.items, subTab, hubMonogram]);
 
   useEffect(() => {
     return () => {
@@ -467,7 +491,7 @@ export function GamesView({
         ? (matchCount + Math.min(gonzaScore, anitaScore) * 0.5) /
           Math.max(1, answeredCount || triviaQuestions.length)
         : 0;
-    if (ratio >= 0.85) return 'Sincronía total · Navidad 2026';
+    if (ratio >= 0.85) return 'Sincronía total · 2027';
     if (ratio >= 0.5) return 'Muy buena sintonía';
     return 'Buen equipo y buenas risas';
   };
@@ -476,14 +500,14 @@ export function GamesView({
     <div className="section-stack">
       <header className="section-intro">
         <span className="section-pill">Etapa 5 · Sobremesa</span>
-        <h2>Ruleta de Navidad &amp; Trivia de Pareja</h2>
+        <h2>Ruleta de Planes &amp; Trivia de Pareja</h2>
         <p>
-          Ruleta editable para decidir planes de Navidad y trivia rápida de pareja.
+          Gira la ruleta para decidir el plan de hoy o jueguen una partida rápida en pareja.
         </p>
       </header>
 
       {/* Sub-tab Switcher */}
-      <div className="games-subtabs" role="tablist" aria-label="Elegir juego navideño">
+      <div className="games-subtabs" role="tablist" aria-label="Elegir juego">
         <button
           type="button"
           role="tab"
@@ -491,7 +515,7 @@ export function GamesView({
           className={`games-tab-btn ${subTab === 'ruleta' ? 'is-active' : ''}`}
           onClick={() => setSubTab('ruleta')}
         >
-          🎡 Ruleta de Navidad
+          🎡 Ruleta de Planes
         </button>
         <button
           type="button"
@@ -569,77 +593,118 @@ export function GamesView({
                   {activeDeck.emoji} {activeDeck.label}
                 </h3>
                 <p className="card-subtitle">
-                  Edita o agrega opciones a este mazo.
+                  {isEditMode || editingDeck
+                    ? 'Suma o cambia opciones para personalizar este mazo.'
+                    : `${activeDeck.items.length} opciones listas para girar.`}
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn-ghost-dark btn-sm"
-                onClick={handleResetDeck}
-              >
-                Restaurar mazo
-              </button>
+              <div className="inline-btn-group">
+                {!isEditMode && (
+                  <button
+                    type="button"
+                    className={
+                      editingDeck ? 'btn-done-inline' : 'btn-quick-edit'
+                    }
+                    onClick={() => setEditingDeck((v) => !v)}
+                  >
+                    {editingDeck ? '✓ Listo' : '✏️ Editar opciones'}
+                  </button>
+                )}
+                {(isEditMode || editingDeck) && (
+                  <button
+                    type="button"
+                    className="btn-ghost-dark btn-sm"
+                    onClick={handleResetDeck}
+                  >
+                    Restaurar mazo
+                  </button>
+                )}
+              </div>
             </div>
 
-            <ul className="slice-list">
-              {[...activeDeck.items, null].map((item, idx) => {
-                const isNew = item === null;
-                return (
+            {!isEditMode && !editingDeck ? (
+              <ol className="slice-read-list">
+                {activeDeck.items.map((item, idx) => (
                   <li
-                    key={`${activeDeckKey}-${idx}`}
-                    className={`slice-item ${isNew ? 'slice-item-new' : ''}`}
+                    key={`${activeDeckKey}-read-${idx}`}
+                    className={`slice-read-item ${
+                      winner === item ? 'is-winner' : ''
+                    }`}
                   >
                     <span
                       className="slice-dot"
                       style={{
                         backgroundColor:
                           SLICE_PALETTE[idx % SLICE_PALETTE.length].bg,
+                        marginTop: '6px',
                       }}
                     />
-                    <input
-                      type="text"
-                      className="input-paper input-compact field-grow"
-                      aria-label={
-                        isNew
-                          ? 'Agregar nueva opción a la ruleta'
-                          : `Opción ${idx + 1}`
-                      }
-                      placeholder={
-                        isNew
-                          ? '+ Agregar nueva opción... (se guarda al escribir)'
-                          : 'Opción...'
-                      }
-                      value={isNew ? '' : item}
-                      onChange={(e) => {
-                        if (isNew) {
-                          if (e.target.value) {
-                            handlePromoteNewSlice(e.target.value);
-                          }
-                        } else {
-                          handleEditSlice(idx, e.target.value);
-                        }
-                      }}
-                    />
-                    {!isNew && (
-                      <button
-                        type="button"
-                        className="btn-icon-soft btn-danger-soft"
-                        disabled={activeDeck.items.length <= 2}
-                        onClick={() => handleRemoveSlice(idx)}
-                        aria-label={`Quitar opción ${item}`}
-                        title={
-                          activeDeck.items.length <= 2
-                            ? 'Deja al menos 2 opciones en la ruleta'
-                            : 'Quitar opción'
-                        }
-                      >
-                        ✕
-                      </button>
-                    )}
+                    <span className="slice-read-num">{idx + 1}.</span>
+                    <span className="slice-read-text pretty-copy">{item}</span>
                   </li>
-                );
-              })}
-            </ul>
+                ))}
+              </ol>
+            ) : (
+              <ul className="slice-list">
+                {[...activeDeck.items, null].map((item, idx) => {
+                  const isNew = item === null;
+                  return (
+                    <li
+                      key={`${activeDeckKey}-${idx}`}
+                      className={`slice-item ${isNew ? 'slice-item-new' : ''}`}
+                    >
+                      <span
+                        className="slice-dot"
+                        style={{
+                          backgroundColor:
+                            SLICE_PALETTE[idx % SLICE_PALETTE.length].bg,
+                        }}
+                      />
+                      <AutoTextarea
+                        rows={1}
+                        wrapperClassName="field-grow"
+                        aria-label={
+                          isNew
+                            ? 'Agregar nueva opción a la ruleta'
+                            : `Opción ${idx + 1}`
+                        }
+                        placeholder={
+                          isNew
+                            ? '+ Agregar nueva opción... (se guarda al escribir)'
+                            : 'Opción...'
+                        }
+                        value={isNew ? '' : item}
+                        onChange={(e) => {
+                          if (isNew) {
+                            if (e.target.value) {
+                              handlePromoteNewSlice(e.target.value);
+                            }
+                          } else {
+                            handleEditSlice(idx, e.target.value);
+                          }
+                        }}
+                      />
+                      {!isNew && (
+                        <button
+                          type="button"
+                          className="btn-icon-soft btn-danger-soft"
+                          disabled={activeDeck.items.length <= 2}
+                          onClick={() => handleRemoveSlice(idx)}
+                          aria-label={`Quitar opción ${item}`}
+                          title={
+                            activeDeck.items.length <= 2
+                              ? 'Deja al menos 2 opciones en la ruleta'
+                              : 'Quitar opción'
+                          }
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
         </div>
       ) : (
@@ -658,7 +723,8 @@ export function GamesView({
             <div className="summary-stat">
               <span className="summary-label">Marcador en vivo</span>
               <strong className="summary-value" data-testid="trivia-score">
-                💖 Matches: {matchCount} · Gonza: {gonzaScore} · Anita: {anitaScore}
+                💖 Matches: {matchCount} · {p1Name}: {gonzaScore} · {p2Name}:{' '}
+                {anitaScore}
               </strong>
               <span className="summary-hint">Un match suma +1 para cada uno</span>
             </div>
@@ -680,11 +746,11 @@ export function GamesView({
             </div>
           </section>
 
-          {showEditor && (
+          {(showEditor || isEditMode) && (
             <section className="notebook-card">
               <h3>📝 Banco de preguntas ({triviaQuestions.length})</h3>
               <p className="card-subtitle">
-                Edita o agrega preguntas directo — se guardan al escribir.
+                Suma sus propias preguntas para jugar juntos.
               </p>
               <ul className="trivia-bank-list">
                 {[
@@ -702,9 +768,9 @@ export function GamesView({
                 ].map((row) => (
                   <li key={row.id} className="trivia-bank-row">
                     <span className="trivia-bank-num">{row.num}.</span>
-                    <input
-                      type="text"
-                      className="input-paper field-grow"
+                    <AutoTextarea
+                      rows={1}
+                      wrapperClassName="field-grow"
                       value={row.isNew ? '' : row.q.prompt}
                       placeholder={
                         row.isNew
@@ -748,7 +814,7 @@ export function GamesView({
                 🏆
               </div>
               <span className="section-pill dark-pill">
-                🎄 Navidad 2026
+                ✨ Cierre 2026 · Plan 2027
               </span>
               <h3>{getCoupleTitle()}</h3>
               <p className="trophy-sub">Resumen de la partida.</p>
@@ -759,11 +825,11 @@ export function GamesView({
                   <strong>{matchCount}</strong>
                 </div>
                 <div className="trophy-score-tile">
-                  <span>🙋 Puntos Gonza</span>
+                  <span>🙋 Puntos {p1Name}</span>
                   <strong>{gonzaScore}</strong>
                 </div>
                 <div className="trophy-score-tile">
-                  <span>🙋‍♀️ Puntos Anita</span>
+                  <span>🙋‍♀️ Puntos {p2Name}</span>
                   <strong>{anitaScore}</strong>
                 </div>
               </div>
@@ -779,10 +845,12 @@ export function GamesView({
                         <p className="trophy-q">{q.prompt}</p>
                         <div className="trophy-a-pair">
                           <span>
-                            <strong>Gonza:</strong> {rec.gonzaAnswer || '—'}
+                            <strong>{p1Name}:</strong>{' '}
+                            {rec.gonzaAnswer || 'Sin respuesta'}
                           </span>
                           <span>
-                            <strong>Anita:</strong> {rec.anitaAnswer || '—'}
+                            <strong>{p2Name}:</strong>{' '}
+                            {rec.anitaAnswer || 'Sin respuesta'}
                           </span>
                         </div>
                       </div>
@@ -847,10 +915,10 @@ export function GamesView({
 
               {/* Side-by-side Answer Cards */}
               <div className="trivia-pair-grid">
-                {/* Gonza Card */}
+                {/* Player 1 Card */}
                 <div className="trivia-player-card">
                   <div className="player-card-head">
-                    <span className="person-pill person-gonza">Gonza</span>
+                    <span className="person-pill person-gonza">{p1Name}</span>
                     {currentRecord.gonzaLocked && !currentRecord.revealed && (
                       <span className="locked-tag">🔒 Bloqueada</span>
                     )}
@@ -884,7 +952,7 @@ export function GamesView({
                       <textarea
                         rows={3}
                         className="textarea-paper"
-                        aria-label="Respuesta de Gonza"
+                        aria-label={`Respuesta de ${p1Name}`}
                         placeholder="Escribe tu respuesta aquí..."
                         value={draftGonza}
                         onChange={(e) => setDraftGonzaSafe(e.target.value)}
@@ -900,16 +968,16 @@ export function GamesView({
                           })
                         }
                       >
-                        🔒 Bloquear respuesta de Gonza
+                        🔒 Bloquear respuesta de {p1Name}
                       </button>
                     </>
                   )}
                 </div>
 
-                {/* Anita Card */}
+                {/* Player 2 Card */}
                 <div className="trivia-player-card">
                   <div className="player-card-head">
-                    <span className="person-pill person-anita">Anita</span>
+                    <span className="person-pill person-anita">{p2Name}</span>
                     {currentRecord.anitaLocked && !currentRecord.revealed && (
                       <span className="locked-tag">🔒 Bloqueada</span>
                     )}
@@ -943,7 +1011,7 @@ export function GamesView({
                       <textarea
                         rows={3}
                         className="textarea-paper"
-                        aria-label="Respuesta de Anita"
+                        aria-label={`Respuesta de ${p2Name}`}
                         placeholder="Escribe tu respuesta aquí..."
                         value={draftAnita}
                         onChange={(e) => setDraftAnitaSafe(e.target.value)}
@@ -959,7 +1027,7 @@ export function GamesView({
                           })
                         }
                       >
-                        🔒 Bloquear respuesta de Anita
+                        🔒 Bloquear respuesta de {p2Name}
                       </button>
                     </>
                   )}
@@ -1013,7 +1081,7 @@ export function GamesView({
                       }`}
                       onClick={() => awardOutcome('gonza')}
                     >
-                      🙋 Punto Gonza
+                      🙋 Punto {p1Name}
                     </button>
                     <button
                       type="button"
@@ -1022,7 +1090,7 @@ export function GamesView({
                       }`}
                       onClick={() => awardOutcome('anita')}
                     >
-                      🙋‍♀️ Punto Anita
+                      🙋‍♀️ Punto {p2Name}
                     </button>
                     <button
                       type="button"

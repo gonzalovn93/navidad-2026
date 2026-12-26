@@ -1,4 +1,5 @@
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { formatCoupleSlug } from '../data/defaultData';
 import { PlanState } from '../types/plan';
 import {
   downloadTextFile,
@@ -28,6 +29,12 @@ export function ExportModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const markdown = useMemo(() => generatePlanMarkdown(state), [state]);
+  const slug = useMemo(
+    () => formatCoupleSlug(state.coupleNames),
+    [state.coupleNames]
+  );
+  const mdFilename = `${slug}.md`;
+  const jsonFilename = `${slug}-backup.json`;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -69,21 +76,17 @@ export function ExportModal({
   };
 
   const handleDownloadMd = () => {
-    downloadTextFile(
-      'plan-2027-gonza-anita.md',
-      markdown,
-      'text/markdown;charset=utf-8'
-    );
+    downloadTextFile(mdFilename, markdown, 'text/markdown;charset=utf-8');
     setStatusMessage({
       type: 'ok',
-      text: 'Archivo plan-2027-gonza-anita.md descargado.',
+      text: `Archivo ${mdFilename} descargado.`,
     });
   };
 
   const handleExportJson = () => {
     const json = serializeBackupJson(state);
     downloadTextFile(
-      'plan-2027-gonza-anita-backup.json',
+      jsonFilename,
       json,
       'application/json;charset=utf-8'
     );
@@ -165,7 +168,7 @@ export function ExportModal({
             onClick={handleDownloadMd}
             data-testid="download-md-btn"
           >
-            ⬇️ Descargar plan-2027-gonza-anita.md
+            ⬇️ Descargar {mdFilename}
           </button>
 
           <div className="json-pair-btns">
@@ -208,7 +211,7 @@ export function ExportModal({
 
         <div className="markdown-preview-wrap">
           <div className="preview-label-bar">
-            <span>Vista previa · plan-2027-gonza-anita.md</span>
+            <span>Vista previa · {mdFilename}</span>
             <span>{markdown.split('\n').length} líneas</span>
           </div>
           <pre className="markdown-preview" data-testid="markdown-preview">

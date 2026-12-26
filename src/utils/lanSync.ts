@@ -42,9 +42,13 @@ export function useLanSync(
   stateRef: React.MutableRefObject<PlanState>,
   onMergedRemoteState: (merged: SharedPlanData) => void
 ): LanSyncStatus {
+  const isTemplatePreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('template') === '1';
   const isAvailable =
     typeof __LAN_SYNC_AVAILABLE__ !== 'undefined' &&
-    Boolean(__LAN_SYNC_AVAILABLE__);
+    Boolean(__LAN_SYNC_AVAILABLE__) &&
+    !isTemplatePreview;
 
   const [connected, setConnected] = useState(false);
   const [clientsCount, setClientsCount] = useState(0);
@@ -164,13 +168,13 @@ export function useLanSync(
         inFlightRef.current = false;
 
         if (dirtyRef.current) {
-          // Newer keystrokes arrived while PUT was in flight — flush immediately!
+          // Newer keystrokes arrived while PUT was in flight; flush immediately!
           void flushQueue();
         } else {
           setSyncHealth('saved');
         }
       } catch {
-        // Wi-Fi dropped or server briefly unreachable — keep dirty & retry automatically!
+        // Wi-Fi dropped or server briefly unreachable; keep dirty & retry automatically!
         inFlightRef.current = false;
         dirtyRef.current = true;
         if (replaceAll) pendingReplaceRef.current = true;

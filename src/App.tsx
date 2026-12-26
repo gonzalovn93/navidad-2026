@@ -9,9 +9,11 @@ import { WishesJarView } from './components/WishesJarView';
 import {
   clearSampleData,
   createDefaultPlanState,
+  formatCoupleLabel,
+  hasCustomCoupleNames,
   hasSampleData,
-  LEGACY_STORAGE_KEYS,
-  STORAGE_KEY,
+  LAN_STORAGE_KEY,
+  TEMPLATE_STORAGE_KEY,
 } from './data/defaultData';
 import { holidayAudio } from './engine/holidayAudio';
 import { SnowCanvasEngine } from './engine/snowCanvas';
@@ -22,6 +24,8 @@ import {
   SharedPlanData,
   useLanSync,
 } from './utils/lanSync';
+
+export type ViewMode = 'read' | 'edit';
 
 const NAV_TABS: Array<{
   key: NavTab;
@@ -37,39 +41,42 @@ const NAV_TABS: Array<{
 ];
 
 const FOGATA_QUOTES = [
-  'Navidad 2026 · Gonza & Anita.',
   '2026 en retrospectiva. 2027 por delante.',
-  'Un momento tranquilo para planificar el año.',
+  'Un momento tranquilo para planificar el año juntos.',
+  'Lo mejor del año que cierra y todo lo que viene.',
 ];
+
+function getActiveStorageKey(): string {
+  const isTemplatePreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('template') === '1';
+  if (isTemplatePreview) {
+    return `${TEMPLATE_STORAGE_KEY}-preview`;
+  }
+  const isLanBuild =
+    typeof __LAN_SYNC_AVAILABLE__ !== 'undefined' &&
+    Boolean(__LAN_SYNC_AVAILABLE__);
+  return isLanBuild ? LAN_STORAGE_KEY : TEMPLATE_STORAGE_KEY;
+}
 
 function loadInitialState(): PlanState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) return parseBackupJson(raw);
-
-    // Migrate non-sample user edits from earlier v1 storage while loading real 2027 trips
-    for (const legacyKey of LEGACY_STORAGE_KEYS) {
-      const legacyRaw = window.localStorage.getItem(legacyKey);
-      if (legacyRaw) {
-        const prev = parseBackupJson(legacyRaw);
-        const fresh = createDefaultPlanState();
-        const customTrips = prev.trips.filter((t) => !t.isSample);
-        return {
-          ...prev,
-          trips: customTrips.length > 0 ? [...fresh.trips, ...customTrips] : fresh.trips,
-          monthAnchors: fresh.monthAnchors,
-        };
-      }
+    const key = getActiveStorageKey();
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      return parseBackupJson(raw);
     }
-    return createDefaultPlanState();
   } catch {
-    return createDefaultPlanState();
+    // fallback below
   }
+  return createDefaultPlanState();
 }
 
 export default function App() {
+  const [storageKey] = useState(getActiveStorageKey);
   const [state, setState] = useState<PlanState>(loadInitialState);
   const [activeTab, setActiveTab] = useState<NavTab>('recap');
+  const [viewMode, setViewMode] = useState<ViewMode>('read');
   const [exportOpen, setExportOpen] = useState(false);
   const [ambienteOpen, setAmbienteOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
@@ -85,7 +92,12 @@ export default function App() {
 
   const handleRemotePlan = useCallback((remote: SharedPlanData) => {
     setState((prev) => {
-      const merged = mergeSharedPlan(prev, remote);
+      const remoteHasRealItems =
+        (remote.goals ?? []).some((g) => !g.isSample) ||
+        (remote.trips ?? []).some((t) => !t.isSample) ||
+        (remote.recap?.moments ?? []).some((m) => !m.isSample);
+      const base = remoteHasRealItems ? clearSampleData(prev) : prev;
+      const merged = mergeSharedPlan(base, remote);
       stateRef.current = merged;
       return merged;
     });
@@ -94,6 +106,15 @@ export default function App() {
   const lanSync = useLanSync(stateRef, handleRemotePlan);
 
   const showSampleBanner = useMemo(() => hasSampleData(state), [state]);
+  const isEditMode = viewMode === 'edit';
+  const coupleDisplayLabel = formatCoupleLabel(state.coupleNames);
+
+  // Sync browser tab title
+  useEffect(() => {
+    document.title = hasCustomCoupleNames(state.coupleNames)
+      ? `Recap 2026 · Plan 2027 (${coupleDisplayLabel})`
+      : 'Recap 2026 · Plan 2027';
+  }, [state.coupleNames, coupleDisplayLabel]);
 
   // Automatic localStorage persistence
   useEffect(() => {
@@ -105,11 +126,25 @@ export default function App() {
           fogataMode: false,
         },
       };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
+      window.localStorage.setItem(storageKey, JSON.stringify(toStore));
     } catch {
       // Ignore storage quota errors gracefully
     }
-  }, [state]);
+  }, [state, storageKey]);
+
+  // Keyboard shortcut Ctrl/Cmd + E to toggle Reading / Editing mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        setViewMode((prev) => (prev === 'read' ? 'edit' : 'read'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Snow + Bokeh + Fogata Canvas Engine
   useEffect(() => {
@@ -252,22 +287,28 @@ export default function App() {
 
   const handleClearSamples = () => {
     updateState((prev) => clearSampleData(prev));
-    setSampleNotice('Ejemplos eliminados. Tus cambios se mantienen intactos.');
+    setSampleNotice('Ejemplos eliminados. Ya pueden armar su propio plan.');
     window.setTimeout(() => setSampleNotice(null), 3500);
   };
 
-  const handleRestoreDefaults = () => {
+  const handleRestoreTemplateSamples = () => {
+    if (lanSync.available) return;
+    const ok = window.confirm(
+      '¿Cargar nuevamente los ejemplos de muestra? Esto reemplazará los datos actuales en este navegador.'
+    );
+    if (!ok) return;
     const fresh = createDefaultPlanState();
     updateState(
       (prev) => ({
         ...fresh,
+        coupleNames: prev.coupleNames,
         envelopeOpened: true,
         ambiente: prev.ambiente,
       }),
-      true,
+      false,
       true
     );
-    setSampleNotice('Ejemplos iniciales cargados.');
+    setSampleNotice('Ejemplos de muestra cargados.');
     window.setTimeout(() => setSampleNotice(null), 3000);
   };
 
@@ -298,6 +339,10 @@ export default function App() {
       {/* Festive wax-sealed welcome card */}
       {!state.envelopeOpened && (
         <WelcomeEnvelope
+          coupleNames={state.coupleNames}
+          onCoupleNamesChange={(nextNames) =>
+            updateState((prev) => ({ ...prev, coupleNames: nextNames }))
+          }
           onEnter={() =>
             updateState((prev) => ({ ...prev, envelopeOpened: true }), false)
           }
@@ -314,18 +359,61 @@ export default function App() {
               onClick={() =>
                 updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
               }
-              title="Ver tarjeta de bienvenida"
-              aria-label="Abrir tarjeta de bienvenida de Navidad"
+              title="Ver tarjeta de bienvenida / nombres"
+              aria-label="Abrir tarjeta de bienvenida"
             >
               🎄
             </button>
             <div className="brand-copy">
-              <h1 className="brand-title">Navidad 2026 · Plan 2027</h1>
-              <span className="brand-sub">Gonza &amp; Anita</span>
+              <h1 className="brand-title">Recap 2026 · Plan 2027</h1>
+              <button
+                type="button"
+                className="brand-sub-btn"
+                onClick={() =>
+                  updateState(
+                    (prev) => ({ ...prev, envelopeOpened: false }),
+                    false
+                  )
+                }
+                title="Personalizar nombres de la pareja"
+              >
+                <span>{coupleDisplayLabel}</span>
+                <span aria-hidden="true">✎</span>
+              </button>
             </div>
           </div>
 
           <div className="nav-actions-right">
+            <div
+              className="mode-toggle-group"
+              role="group"
+              aria-label="Modo de lectura o edición"
+              data-testid="view-mode-toggle"
+            >
+              <button
+                type="button"
+                className={`mode-toggle-btn ${viewMode === 'read' ? 'is-active' : ''}`}
+                aria-pressed={viewMode === 'read'}
+                onClick={() => setViewMode('read')}
+                title="Modo lectura limpia (Ctrl+E)"
+                data-testid="mode-read-btn"
+              >
+                <span aria-hidden="true">📖</span>
+                <span>Lectura</span>
+              </button>
+              <button
+                type="button"
+                className={`mode-toggle-btn ${viewMode === 'edit' ? 'is-active' : ''}`}
+                aria-pressed={viewMode === 'edit'}
+                onClick={() => setViewMode('edit')}
+                title="Modo edición completa (Ctrl+E)"
+                data-testid="mode-edit-btn"
+              >
+                <span aria-hidden="true">✏️</span>
+                <span>Editar</span>
+              </button>
+            </div>
+
             {lanSync.available && (
               <div className="wifi-pill-wrap">
                 <button
@@ -374,7 +462,7 @@ export default function App() {
                       </button>
                     </div>
                     <p className="wifi-popover-copy">
-                      Abre este link en el celular de Anita (mismo Wi-Fi) para
+                      Abre este link en el otro dispositivo (mismo Wi-Fi) para
                       editar juntos en tiempo real:
                     </p>
                     {lanSync.urls.length > 0 ? (
@@ -417,7 +505,7 @@ export default function App() {
               onClick={() => setExportOpen(true)}
               data-testid="open-export-btn"
             >
-              📤 Exportar (.md / Notion)
+              📤 Exportar
             </button>
           </div>
         </div>
@@ -447,7 +535,7 @@ export default function App() {
         {showSampleBanner && (
           <div className="sample-banner" role="region" aria-label="Ejemplos iniciales">
             <span>
-              Ejemplos de muestra activos. Limpiarlos mantiene todo lo que ya editaste.
+              Ejemplos de muestra activos. Límpialos en un clic para empezar de cero o edítalos directo.
             </span>
             <button
               type="button"
@@ -469,6 +557,8 @@ export default function App() {
         {activeTab === 'recap' && (
           <Recap2026View
             recap={state.recap}
+            coupleNames={state.coupleNames}
+            isEditMode={isEditMode}
             onChange={(nextRecap) =>
               updateState((prev) => ({ ...prev, recap: nextRecap }))
             }
@@ -478,6 +568,8 @@ export default function App() {
         {activeTab === 'goals' && (
           <Goals2027View
             goals={state.goals}
+            coupleNames={state.coupleNames}
+            isEditMode={isEditMode}
             onChange={(nextGoals) =>
               updateState((prev) => ({ ...prev, goals: nextGoals }))
             }
@@ -488,6 +580,8 @@ export default function App() {
           <Trips2027View
             trips={state.trips}
             monthAnchors={state.monthAnchors}
+            coupleNames={state.coupleNames}
+            isEditMode={isEditMode}
             onTripsChange={(nextTrips) =>
               updateState((prev) => ({ ...prev, trips: nextTrips }))
             }
@@ -500,6 +594,8 @@ export default function App() {
         {activeTab === 'wishes' && (
           <WishesJarView
             wishes={state.wishes}
+            coupleNames={state.coupleNames}
+            isEditMode={isEditMode}
             onChange={(nextWishes) =>
               updateState((prev) => ({ ...prev, wishes: nextWishes }))
             }
@@ -511,6 +607,8 @@ export default function App() {
             ruletaDecks={state.ruletaDecks}
             triviaQuestions={state.triviaQuestions}
             triviaSession={state.triviaSession}
+            coupleNames={state.coupleNames}
+            isEditMode={isEditMode}
             onDecksChange={(nextDecks) =>
               updateState((prev) => ({ ...prev, ruletaDecks: nextDecks }))
             }
@@ -567,7 +665,7 @@ export default function App() {
         </nav>
 
         <footer className="workspace-footer">
-          <span>Navidad 2026 · Gonza &amp; Anita</span>
+          <span>Recap 2026 · Plan 2027 · {coupleDisplayLabel}</span>
           <div className="footer-links">
             <button
               type="button"
@@ -576,13 +674,22 @@ export default function App() {
                 updateState((prev) => ({ ...prev, envelopeOpened: false }), false)
               }
             >
-              Ver tarjeta
+              Cambiar nombres
             </button>
-            {!showSampleBanner && (
+            <button
+              type="button"
+              className="btn-link-cream"
+              onClick={() =>
+                setViewMode((prev) => (prev === 'read' ? 'edit' : 'read'))
+              }
+            >
+              {isEditMode ? 'Modo lectura' : 'Modo edición'}
+            </button>
+            {!lanSync.available && !showSampleBanner && (
               <button
                 type="button"
                 className="btn-link-cream"
-                onClick={handleRestoreDefaults}
+                onClick={handleRestoreTemplateSamples}
               >
                 Cargar ejemplos
               </button>
@@ -597,10 +704,10 @@ export default function App() {
           <div
             className="ambiente-popover"
             role="region"
-            aria-label="Controles de ambiente navideño"
+            aria-label="Controles de ambiente"
           >
             <div className="ambiente-pop-head">
-              <strong>🕯️ Ambiente navideño</strong>
+              <strong>🕯️ Ambiente</strong>
               <button
                 type="button"
                 className="btn-icon-cream"
@@ -734,7 +841,7 @@ export default function App() {
           className="fogata-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Modo Fogata de Navidad"
+          aria-label="Modo Fogata"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               updateAmbiente({ fogataMode: false });
@@ -742,9 +849,9 @@ export default function App() {
           }}
         >
           <div className="fogata-card">
-            <span className="section-pill">🪵 Modo Fogata · Navidad 2026</span>
-            <div className="fogata-clock">{clockText || '24 Dic'}</div>
-            <h2>Gonza &amp; Anita</h2>
+            <span className="section-pill">🪵 Modo Fogata · 2026 → 2027</span>
+            <div className="fogata-clock">{clockText || '2027'}</div>
+            <h2>{coupleDisplayLabel}</h2>
             <p className="fogata-quote">{fogataQuote}</p>
             <div className="fogata-controls">
               <button
