@@ -4,6 +4,33 @@
 
 Cuaderno editorial interactivo en pareja para cerrar el 2026 con intención y diseñar metas, viajes, deseos y planes del 2027. Publicado como **plantilla abierta sin cuentas** en GitHub Pages y equipado con **sincronización en tiempo real por Wi-Fi local (LWW-CRDT)** para editar juntos desde laptop y celular en casa.
 
+![Recap 2026 · Plan 2027 — Vista Recap 2026](./docs/showcase/recap-2026.png)
+
+## Capturas de pantalla
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/showcase/welcome-envelope.png" alt="Sobre editorial de bienvenida" />
+      <br /><sub><b>Sobre de Bienvenida</b> — Personalización de pareja y carta editorial</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/showcase/metas-2027.png" alt="Tablero de Metas 2027" />
+      <br /><sub><b>Metas 2027</b> — 6 categorías, prioridades Clave y filtros por responsable</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/showcase/ruleta-trivia.png" alt="Ruleta Canvas 2D y Trivia de pareja" />
+      <br /><sub><b>Ruleta & Trivia</b> — Ruleta Canvas 2D editable con 4 mazos + trivia en pareja</sub>
+    </td>
+    <td width="50%">
+      <img src="./docs/showcase/keepsake-studio.png" alt="Keepsake Studio — Láminas PNG y PDF editorial" />
+      <br /><sub><b>Keepsake Studio</b> — Láminas PNG en formato Story (9:16) / Postal (4:5) y cuaderno PDF imprimible</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Qué incluye (5 vistas guiadas + sobre de bienvenida)
