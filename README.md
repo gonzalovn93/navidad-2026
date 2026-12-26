@@ -24,7 +24,7 @@ Cuaderno editorial interactivo en pareja para cerrar el 2026 con intención y di
 - **Motor visual y audio procedural (cero archivos multimedia externos):**
   - `snowCanvas.ts`: motor Canvas 2D de nieve suave, bokeh y **Modo Fogata** con frases de cierre de año.
   - `holidayAudio.ts`: sintetizador Web Audio con chimenea (ruido marrón + crepitar procedural) y campanillas suaves con control de volumen y silencio.
-- **Exportación portable:** Exporta el cuaderno completo a **Markdown listo para Notion (`.md`)** o guarda/restaura un **respaldo JSON completo (`.json`)**.
+- **Exportación portable & Keepsake Studio:** Genera **tarjetas PNG estéticas listas para compartir** (`keepsakeCanvas.ts`), **PDF editorial imprimible** (`PrintableKeepsake.tsx`), **Markdown listo para Notion (`.md`)** o un **respaldo JSON completo (`.json`)**.
 
 ---
 
@@ -65,13 +65,15 @@ src/
     Trips2027View.tsx          ← viajes 2027, presupuesto y anclas mensuales
     WishesJarView.tsx          ← frasco de deseos y estrellas
     GamesView.tsx              ← ruleta Canvas 2D editable y trivia en pareja
-    ExportModal.tsx            ← exportación a Notion/Markdown (.md) y backup JSON
+    ExportModal.tsx            ← Keepsake Studio (PNG), PDF editorial, Notion/Markdown (.md) y JSON
+    PrintableKeepsake.tsx      ← vista editorial imprimible lista para exportar a PDF
   engine/
     snowCanvas.ts              ← nieve, bokeh y modo fogata en Canvas 2D
     holidayAudio.ts            ← chimenea y campanillas procedurales con Web Audio API
   utils/
     crdtMerge.ts               ← merge LWW-CRDT simétrico con tombstones
     lanSync.ts                 ← cliente SSE + cola single-flight y estado de sincronización
+    keepsakeCanvas.ts          ← generador Canvas 2D de tarjetas PNG estéticas
     exportMarkdown.ts          ← generador Markdown y parser/validador de backups JSON
 vite-lan-sync.mjs              ← servidor LAN en Vite con SSE y guardado atómico en disco
 ```
