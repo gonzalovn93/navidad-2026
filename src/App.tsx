@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { GamesView } from './components/GamesView';
 import { Goals2027View } from './components/Goals2027View';
+import { PrintableKeepsake } from './components/PrintableKeepsake';
 import { Recap2026View } from './components/Recap2026View';
 import { Trips2027View } from './components/Trips2027View';
 import { WelcomeEnvelope } from './components/WelcomeEnvelope';
@@ -78,6 +79,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('recap');
   const [viewMode, setViewMode] = useState<ViewMode>('read');
   const [exportOpen, setExportOpen] = useState(false);
+  const [hideBudgetInPrint, setHideBudgetInPrint] = useState(true);
   const [ambienteOpen, setAmbienteOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
   const [wifiCopied, setWifiCopied] = useState(false);
@@ -505,7 +507,7 @@ export default function App() {
               onClick={() => setExportOpen(true)}
               data-testid="open-export-btn"
             >
-              📤 Exportar
+              ✨ Guardar Recuerdo
             </button>
           </div>
         </div>
@@ -659,7 +661,7 @@ export default function App() {
               onClick={() => setExportOpen(true)}
               data-testid="stage-export-btn"
             >
-              📤 Exportar Plan 2027 →
+              ✨ Guardar Nuestro Recuerdo →
             </button>
           )}
         </nav>
@@ -893,10 +895,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Notion & GitHub Export Modal */}
+      {/* Aesthetic Keepsake & Notion Export Studio */}
       <ExportModal
         isOpen={exportOpen}
         state={state}
+        hideBudgetInPrint={hideBudgetInPrint}
+        onHideBudgetChange={setHideBudgetInPrint}
+        onPrintKeepsake={() => {
+          window.setTimeout(() => window.print(), 80);
+        }}
         onClose={() => setExportOpen(false)}
         onImportState={(restored) => {
           updateState(
@@ -909,6 +916,9 @@ export default function App() {
           );
         }}
       />
+
+      {/* Hidden Editorial Layout Used Exclusively for Print / Save as PDF */}
+      <PrintableKeepsake state={state} hideBudget={hideBudgetInPrint} />
     </div>
   );
 }
