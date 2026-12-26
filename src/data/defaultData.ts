@@ -17,7 +17,13 @@ import {
 
 export const TEMPLATE_STORAGE_KEY = 'recap-2026-plan-2027-v1';
 export const LAN_STORAGE_KEY = 'recap-2026-local-lan-v1';
+export const VAULT_STORAGE_KEY = 'recap-2026-private-vault-v1';
 export const STORAGE_KEY = TEMPLATE_STORAGE_KEY;
+
+export const INITIAL_TOMBSTONES: Record<string, number> = {
+  'goal-my2nzxpx-hgpl': 1798184601980,
+  'goal-f6c031f8': 1798185073141,
+};
 
 export const DEFAULT_COUPLE_NAMES: [string, string] = ['Nico', 'Sofi'];
 

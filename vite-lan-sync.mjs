@@ -261,12 +261,20 @@ function mergeServerStatesCRDT(serverState, incomingState, tombstones, isFullRep
     }
   }
 
+  const isDefaultPair = (names) =>
+    !Array.isArray(names) || (names[0] === 'Nico' && names[1] === 'Sofi');
+  const mergedCoupleNames = !isDefaultPair(incomingState.coupleNames)
+    ? incomingState.coupleNames
+    : !isDefaultPair(serverState.coupleNames)
+      ? serverState.coupleNames
+      : incomingState.coupleNames || serverState.coupleNames;
+
   return {
     updatedAt:
       incUpdatedMs >= srvUpdatedMs
         ? incomingState.updatedAt
         : serverState.updatedAt,
-    coupleNames: incomingState.coupleNames || serverState.coupleNames,
+    coupleNames: mergedCoupleNames,
     recap: {
       awards: mergedAwards,
       moments: mergeListServerCRDT(

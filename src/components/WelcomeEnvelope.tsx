@@ -40,20 +40,14 @@ export function WelcomeEnvelope({
         : ''
   );
 
+  const canContinue = draft1.trim().length > 0 && draft2.trim().length > 0;
+
   const commitNamesAndShowEnvelope = (e: FormEvent) => {
     e.preventDefault();
-    const clean1 = draft1.trim() || DEFAULT_COUPLE_NAMES[0];
-    const clean2 = draft2.trim() || DEFAULT_COUPLE_NAMES[1];
-    onCoupleNamesChange([clean1, clean2]);
+    if (!canContinue) return;
+    onCoupleNamesChange([draft1.trim(), draft2.trim()]);
     setUnfolded(false);
     setStep('envelope');
-  };
-
-  const handleSkipDirect = () => {
-    const clean1 = draft1.trim() || coupleNames?.[0] || DEFAULT_COUPLE_NAMES[0];
-    const clean2 = draft2.trim() || coupleNames?.[1] || DEFAULT_COUPLE_NAMES[1];
-    onCoupleNamesChange([clean1, clean2]);
-    onEnter();
   };
 
   const handleOpenSeal = () => {
@@ -94,6 +88,7 @@ export function WelcomeEnvelope({
                   className="input-paper"
                   placeholder="Tu nombre"
                   aria-label="Nombre de la persona 1"
+                  required
                   autoFocus
                   value={draft1}
                   onChange={(e) => setDraft1(e.target.value)}
@@ -107,6 +102,7 @@ export function WelcomeEnvelope({
                   className="input-paper"
                   placeholder="Nombre de tu pareja"
                   aria-label="Nombre de la persona 2"
+                  required
                   value={draft2}
                   onChange={(e) => setDraft2(e.target.value)}
                   data-testid="welcome-name-2"
@@ -116,21 +112,24 @@ export function WelcomeEnvelope({
               <button
                 type="submit"
                 className="btn-gold btn-lg names-continue-btn"
+                disabled={!canContinue}
                 data-testid="welcome-names-continue"
               >
                 Continuar
               </button>
             </form>
 
-            <div className="welcome-footer-skip">
-              <button
-                type="button"
-                className="btn-link-cream"
-                onClick={handleSkipDirect}
-              >
-                {isReopening ? 'Volver al cuaderno →' : 'Entrar directo →'}
-              </button>
-            </div>
+            {isReopening && (
+              <div className="welcome-footer-skip">
+                <button
+                  type="button"
+                  className="btn-link-cream"
+                  onClick={onEnter}
+                >
+                  ← Volver al cuaderno
+                </button>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -209,15 +208,6 @@ export function WelcomeEnvelope({
               >
                 ← Cambiar nombres
               </button>
-              {!unfolded && (
-                <button
-                  type="button"
-                  className="btn-link-cream"
-                  onClick={onEnter}
-                >
-                  Entrar directo →
-                </button>
-              )}
             </div>
           </>
         )}

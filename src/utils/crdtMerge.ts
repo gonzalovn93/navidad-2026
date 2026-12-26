@@ -228,9 +228,18 @@ export function mergeStatesCRDT(
   const remoteIsNewer =
     new Date(remote.updatedAt).getTime() >= new Date(local.updatedAt).getTime();
 
+  const isDefaultSamplePair = (names?: [string, string]) =>
+    !names || (names[0] === 'Nico' && names[1] === 'Sofi');
+
+  const mergedCoupleNames = !isDefaultSamplePair(remote.coupleNames)
+    ? remote.coupleNames
+    : !isDefaultSamplePair(local.coupleNames)
+      ? local.coupleNames
+      : remote.coupleNames ?? local.coupleNames;
+
   return {
     updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
-    coupleNames: remote.coupleNames ?? local.coupleNames,
+    coupleNames: mergedCoupleNames,
     recap: {
       awards: mergedAwards,
       moments: mergeListCRDT(

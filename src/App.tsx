@@ -5,6 +5,7 @@ import { Goals2027View } from './components/Goals2027View';
 import { PrintableKeepsake } from './components/PrintableKeepsake';
 import { Recap2026View } from './components/Recap2026View';
 import { Trips2027View } from './components/Trips2027View';
+import { VaultModal } from './components/VaultModal';
 import { WelcomeEnvelope } from './components/WelcomeEnvelope';
 import { WishesJarView } from './components/WishesJarView';
 import {
@@ -13,12 +14,15 @@ import {
   formatCoupleLabel,
   hasCustomCoupleNames,
   hasSampleData,
+  INITIAL_TOMBSTONES,
   LAN_STORAGE_KEY,
   TEMPLATE_STORAGE_KEY,
+  VAULT_STORAGE_KEY,
 } from './data/defaultData';
 import { holidayAudio } from './engine/holidayAudio';
 import { SnowCanvasEngine } from './engine/snowCanvas';
 import { AmbienteSettings, NavTab, PlanState } from './types/plan';
+import { extractSharedPlan, mergeStatesCRDT } from './utils/crdtMerge';
 import { parseBackupJson } from './utils/exportMarkdown';
 import {
   mergeSharedPlan,
@@ -47,35 +51,88 @@ const FOGATA_QUOTES = [
   'Lo mejor del año que cierra y todo lo que viene.',
 ];
 
-function getActiveStorageKey(): string {
-  const isTemplatePreview =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('template') === '1';
-  if (isTemplatePreview) {
-    return `${TEMPLATE_STORAGE_KEY}-preview`;
-  }
-  const isLanBuild =
-    typeof __LAN_SYNC_AVAILABLE__ !== 'undefined' &&
-    Boolean(__LAN_SYNC_AVAILABLE__);
-  return isLanBuild ? LAN_STORAGE_KEY : TEMPLATE_STORAGE_KEY;
+function isSecretVaultHash(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hash.trim().toLowerCase();
+  return h === '#nuestro' || h === '#vault';
 }
 
-function loadInitialState(): PlanState {
-  try {
-    const key = getActiveStorageKey();
-    const raw = window.localStorage.getItem(key);
-    if (raw) {
-      return parseBackupJson(raw);
-    }
-  } catch {
-    // fallback below
+function isTemplatePreviewQuery(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('template') === '1';
+}
+
+function clearUrlHash() {
+  if (typeof window === 'undefined') return;
+  if (window.location.hash) {
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}`
+    );
   }
-  return createDefaultPlanState();
+}
+
+function loadInitialSession(): {
+  state: PlanState;
+  unlocked: boolean;
+  storageBaseKey: string;
+} {
+  const preview = isTemplatePreviewQuery();
+  const isLanBuild =
+    typeof __LAN_SYNC_AVAILABLE__ !== 'undefined' &&
+    Boolean(__LAN_SYNC_AVAILABLE__) &&
+    !preview;
+
+  try {
+    if (!preview && !isLanBuild) {
+      const vaultRaw = window.localStorage.getItem(VAULT_STORAGE_KEY);
+      if (vaultRaw) {
+        const parsed = parseBackupJson(vaultRaw);
+        return {
+          state: { ...parsed, envelopeOpened: true },
+          unlocked: true,
+          storageBaseKey: VAULT_STORAGE_KEY,
+        };
+      }
+    }
+
+    const baseKey = preview
+      ? `${TEMPLATE_STORAGE_KEY}-preview`
+      : isLanBuild
+        ? LAN_STORAGE_KEY
+        : TEMPLATE_STORAGE_KEY;
+    const raw = window.localStorage.getItem(baseKey);
+    if (raw) {
+      return {
+        state: parseBackupJson(raw),
+        unlocked: false,
+        storageBaseKey: baseKey,
+      };
+    }
+    return {
+      state: createDefaultPlanState(),
+      unlocked: false,
+      storageBaseKey: baseKey,
+    };
+  } catch {
+    return {
+      state: createDefaultPlanState(),
+      unlocked: false,
+      storageBaseKey: TEMPLATE_STORAGE_KEY,
+    };
+  }
 }
 
 export default function App() {
-  const [storageKey] = useState(getActiveStorageKey);
-  const [state, setState] = useState<PlanState>(loadInitialState);
+  const [initialSession] = useState(loadInitialSession);
+  const [state, setState] = useState<PlanState>(initialSession.state);
+  const [isVaultUnlocked, setIsVaultUnlocked] = useState<boolean>(
+    initialSession.unlocked
+  );
+  const [vaultModalOpen, setVaultModalOpen] = useState<boolean>(() =>
+    isSecretVaultHash() && !initialSession.unlocked
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('recap');
   const [viewMode, setViewMode] = useState<ViewMode>('read');
   const [exportOpen, setExportOpen] = useState(false);
@@ -90,6 +147,9 @@ export default function App() {
   const stateRef = useRef<PlanState>(state);
   stateRef.current = state;
 
+  const reopeningRef = useRef<boolean>(reopeningEnvelope);
+  reopeningRef.current = reopeningEnvelope;
+
   const snowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const snowEngineRef = useRef<SnowCanvasEngine | null>(null);
 
@@ -101,8 +161,12 @@ export default function App() {
         (remote.recap?.moments ?? []).some((m) => !m.isSample);
       const base = remoteHasRealItems ? clearSampleData(prev) : prev;
       const merged = mergeSharedPlan(base, remote);
-      stateRef.current = merged;
-      return merged;
+      const next: PlanState =
+        remoteHasRealItems && !reopeningRef.current
+          ? { ...merged, envelopeOpened: true }
+          : merged;
+      stateRef.current = next;
+      return next;
     });
   }, []);
 
@@ -111,6 +175,24 @@ export default function App() {
   const showSampleBanner = useMemo(() => hasSampleData(state), [state]);
   const isEditMode = viewMode === 'edit';
   const coupleDisplayLabel = formatCoupleLabel(state.coupleNames);
+
+  // Secret #nuestro URL hash listener (invisible to regular visitors)
+  useEffect(() => {
+    if (isSecretVaultHash() && initialSession.unlocked) {
+      clearUrlHash();
+    }
+    const onHashChange = () => {
+      if (isSecretVaultHash()) {
+        if (isVaultUnlocked) {
+          clearUrlHash();
+        } else {
+          setVaultModalOpen(true);
+        }
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [initialSession.unlocked, isVaultUnlocked]);
 
   // Sync browser tab title
   useEffect(() => {
@@ -129,11 +211,14 @@ export default function App() {
           fogataMode: false,
         },
       };
-      window.localStorage.setItem(storageKey, JSON.stringify(toStore));
+      const activeKey = isVaultUnlocked
+        ? VAULT_STORAGE_KEY
+        : initialSession.storageBaseKey;
+      window.localStorage.setItem(activeKey, JSON.stringify(toStore));
     } catch {
       // Ignore storage quota errors gracefully
     }
-  }, [state, storageKey]);
+  }, [state, isVaultUnlocked, initialSession.storageBaseKey]);
 
   // Keyboard shortcut Ctrl/Cmd + E to toggle Reading / Editing mode
   useEffect(() => {
@@ -267,6 +352,59 @@ export default function App() {
     );
   };
 
+  const handleVaultUnlocked = (decrypted: PlanState) => {
+    let nextVaultState = decrypted;
+    try {
+      const existingRaw = window.localStorage.getItem(VAULT_STORAGE_KEY);
+      if (existingRaw) {
+        const existingParsed = clearSampleData(parseBackupJson(existingRaw));
+        const mergedShared = mergeStatesCRDT(
+          extractSharedPlan(decrypted),
+          extractSharedPlan(existingParsed),
+          INITIAL_TOMBSTONES
+        );
+        nextVaultState = {
+          ...mergeSharedPlan(decrypted, mergedShared),
+          envelopeOpened: true,
+        };
+      }
+    } catch {
+      // use freshly decrypted state
+    }
+
+    clearUrlHash();
+    setIsVaultUnlocked(true);
+    setReopeningEnvelope(false);
+    stateRef.current = nextVaultState;
+    setState(nextVaultState);
+    setViewMode('read');
+    setSampleNotice('🔓 Cuaderno cargado en este dispositivo.');
+    window.setTimeout(() => setSampleNotice(null), 3000);
+  };
+
+  const handleLockVault = () => {
+    try {
+      window.localStorage.removeItem(VAULT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    clearUrlHash();
+    let templateState = createDefaultPlanState();
+    try {
+      const existingTemplate = window.localStorage.getItem(TEMPLATE_STORAGE_KEY);
+      if (existingTemplate) {
+        templateState = parseBackupJson(existingTemplate);
+      }
+    } catch {
+      // ignore
+    }
+    setIsVaultUnlocked(false);
+    setReopeningEnvelope(false);
+    stateRef.current = templateState;
+    setState(templateState);
+    setViewMode('read');
+  };
+
   const handleCopyWifiUrl = async (url: string) => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -295,7 +433,7 @@ export default function App() {
   };
 
   const handleRestoreTemplateSamples = () => {
-    if (lanSync.available) return;
+    if (lanSync.available || isVaultUnlocked) return;
     const ok = window.confirm(
       '¿Cargar nuevamente los ejemplos de muestra? Esto reemplazará los datos actuales en este navegador.'
     );
@@ -339,8 +477,8 @@ export default function App() {
         aria-hidden="true"
       />
 
-      {/* Two-step welcome flow: couple names first, then personalized wax-sealed envelope */}
-      {!state.envelopeOpened && (
+      {/* Two-step welcome flow: mandatory couple names first, then personalized wax-sealed envelope */}
+      {!state.envelopeOpened && !vaultModalOpen && (
         <WelcomeEnvelope
           coupleNames={state.coupleNames}
           isReopening={reopeningEnvelope}
@@ -693,13 +831,23 @@ export default function App() {
             >
               {isEditMode ? 'Modo lectura' : 'Modo edición'}
             </button>
-            {!lanSync.available && !showSampleBanner && (
+            {!lanSync.available && !isVaultUnlocked && !showSampleBanner && (
               <button
                 type="button"
                 className="btn-link-cream"
                 onClick={handleRestoreTemplateSamples}
               >
                 Cargar ejemplos
+              </button>
+            )}
+            {!lanSync.available && isVaultUnlocked && (
+              <button
+                type="button"
+                className="btn-link-cream"
+                onClick={handleLockVault}
+                data-testid="lock-vault-btn"
+              >
+                🔒 Cerrar sesión
               </button>
             )}
           </div>
@@ -900,6 +1048,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Invisible Hash-Triggered Vault Modal (#nuestro) */}
+      <VaultModal
+        isOpen={vaultModalOpen}
+        onClose={() => {
+          setVaultModalOpen(false);
+          clearUrlHash();
+        }}
+        onUnlocked={handleVaultUnlocked}
+      />
 
       {/* Aesthetic Keepsake & Notion Export Studio */}
       <ExportModal
